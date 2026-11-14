@@ -21,30 +21,19 @@
       </Transition>
       <span v-if="state.screenshotMatched" class="text-caption text-grey ml-1">已截图</span>
       <v-btn
-        v-if="sortedItems.length"
+        ref="btnScreenshot"
+        :disabled="!sortedItems.length"
         icon="mdi-camera-outline"
         variant="text"
         title="截图并复制（Ctrl+C）"
         :loading="state.capturing"
         @click="captureBoard"
       />
-      <v-btn icon="mdi-chevron-left" variant="text" title="查看昨天" @click="navigateDay(-1)" />
 
-      <v-btn
-        icon="mdi-format-font-size-decrease"
-        variant="text"
-        title="缩小字体"
-        @click="zoom('out')"
-      />
-      <v-btn
-        icon="mdi-format-font-size-increase"
-        variant="text"
-        title="放大字体"
-        @click="zoom('up')"
-      />
+      <v-btn ref="btnDatePrev" icon="mdi-chevron-left" variant="text" title="查看昨天" @click="navigateDay(-1)" />
       <v-menu :close-on-content-click="false" location="bottom">
         <template #activator="{ props }">
-          <v-btn v-bind="props" icon="mdi-calendar" variant="text" title="选择日期" />
+          <v-btn ref="btnDateCalendar" v-bind="props" icon="mdi-calendar" variant="text" title="选择日期" />
         </template>
         <v-card border>
           <v-date-picker
@@ -54,14 +43,69 @@
           />
         </v-card>
       </v-menu>
-      <v-btn icon="mdi-chevron-right" variant="text" title="查看明天" @click="navigateDay(1)" />
-      <v-btn icon="mdi-cog" variant="text" @click="$router.push('/settings')" />
+      <v-btn ref="btnDateNext" icon="mdi-chevron-right" variant="text" title="查看明天" @click="navigateDay(1)" />
+
+      <v-btn
+        ref="btnFontOut"
+        icon="mdi-format-font-size-decrease"
+        variant="text"
+        title="缩小字体"
+        @click="zoom('out')"
+      />
+      <v-btn
+        ref="btnFontIn"
+        icon="mdi-format-font-size-increase"
+        variant="text"
+        title="增大字体"
+        @click="zoom('up')"
+      />
+
+      <v-btn ref="btnSettings"
+             icon="mdi-cog"
+             variant="text"
+             title="设置"
+             @click="$router.push('/settings')" />
     </template>
   </v-toolbar>
 
   <!-- 这一段是纵向 flex（见 styles/index.scss 的 .board-body）：占满工具栏下面剩下的高度，
        好让里面底部那排「添加作业」卡片在作业不满一屏时贴到视口底边 -->
-  <div class="d-flex board-body">
+  <div class="d-flex board-body board-body--annotated">
+    <!-- Apple 风格的按钮注释层：线从按钮底下拉到作业展示区，卡片靠近时隐藏 -->
+    <div
+      ref="annotationLayer"
+      class="toolbar-annotations"
+      :class="{ 'toolbar-annotations--visible': state.annotationsVisible }"
+      aria-hidden="true"
+    >
+      <svg class="toolbar-annotations__svg" width="100%" height="100%" preserveAspectRatio="none">
+        <template v-for="group in state.annotationGeometry" :key="group.key">
+          <g
+            class="toolbar-annotations__group"
+            :class="{ 'toolbar-annotations__group--hidden': !group.visible }"
+          >
+            <line
+              v-for="(line, index) in group.lines"
+              :key="index"
+              :x1="line.x1"
+              :y1="line.y1"
+              :x2="line.x2"
+              :y2="line.y2"
+              class="toolbar-annotations__line"
+            />
+          </g>
+        </template>
+      </svg>
+      <template v-for="group in state.annotationGeometry" :key="group.key + '-label'">
+        <div
+          class="toolbar-annotations__label"
+          :class="{ 'toolbar-annotations__label--hidden': !group.visible }"
+          :style="{ left: group.labelX + 'px', top: group.labelY + 'px' }"
+        >
+          {{ group.label }}
+        </div>
+      </template>
+    </div>
     <v-container class="main-window flex-grow-1 no-select bloom-container" fluid>
       <!-- 数据没读完不挂载：先挂一版空板再换数据，会留下旧的「添加作业」退场残影 -->
       <homework-grid
@@ -172,6 +216,9 @@ export default {
         // 当前存档内容是否和上次截图一致。由事件驱动刷新：载入/翻日期时核对，
         // 真实编辑后清掉，截图成功后置回。只是「打开面板」不改它
         screenshotMatched: false,
+        // Apple 风格按钮注释：几何数据与可见性。卡片靠近时隐藏
+        annotationsVisible: false,
+        annotationGeometry: [],
       },
     }
   },
@@ -179,6 +226,8 @@ export default {
   created() {
     // 正在写盘的日期，避免同一天并发写
     this.pendingSaves = new Set()
+    // 注释层的 rAF 句柄
+    this._annotationsRaf = 0
     // 确认读到过存档的日期。删空记录前必须先在册——
     // 读失败时内存里的作业是空的，不确认就删会把没读出来的内容一起抹掉
     this.storedDates = new Set()
@@ -286,6 +335,8 @@ export default {
 
   async mounted() {
     window.addEventListener('keydown', this.handleScreenshotShortcut)
+    window.addEventListener('scroll', this.handleAnnotationsViewport, { passive: true })
+    window.addEventListener('resize', this.handleAnnotationsViewport)
     try {
       await this.initializeData()
       this.refreshScreenshotMatch()
@@ -299,11 +350,22 @@ export default {
     } finally {
       // 失败也要放行：这时显示的是默认科目，至少还能点「添加作业」
       this.state.dataReady = true
+      this.$nextTick(() => this.refreshAnnotations())
     }
+  },
+
+  updated() {
+    if (this._annotationsRaf) return
+    this._annotationsRaf = requestAnimationFrame(() => {
+      this._annotationsRaf = 0
+      this.refreshAnnotations()
+    })
   },
 
   beforeUnmount() {
     window.removeEventListener('keydown', this.handleScreenshotShortcut)
+    window.removeEventListener('scroll', this.handleAnnotationsViewport)
+    window.removeEventListener('resize', this.handleAnnotationsViewport)
     if (this.unwatchSettings) this.unwatchSettings()
   },
 
@@ -315,6 +377,75 @@ export default {
         ? hashBoard(this.sortedItems, this.state.dateString)
         : ''
       this.state.screenshotMatched = !!this.state.lastScreenshotHash && hash === this.state.lastScreenshotHash
+    },
+
+    // 注释层视口变化时的轻量刷新
+    handleAnnotationsViewport() {
+      if (this._annotationsRaf) return
+      this._annotationsRaf = requestAnimationFrame(() => {
+        this._annotationsRaf = 0
+        this.refreshAnnotations()
+      })
+    },
+
+    // Apple 风格按钮注释：从按钮底下拉线到作业展示区，卡片靠近时隐藏
+    refreshAnnotations() {
+      const layer = this.$refs.annotationLayer
+      if (!layer) return
+      const layerRect = layer.getBoundingClientRect()
+      const cards = Array.from(document.querySelectorAll('.grid-item'))
+      const groups = [
+        { key: 'screenshot', label: '截图', refs: ['btnScreenshot'] },
+        { key: 'date', label: '查看日期', refs: ['btnDatePrev', 'btnDateNext'] },
+        { key: 'font', label: '字体大小', refs: ['btnFontOut', 'btnFontIn'] },
+        { key: 'settings', label: '设置', refs: ['btnSettings'] },
+      ]
+      const geometry = []
+      for (const group of groups) {
+        const els = group.refs
+          .map((name) => {
+            const ref = this.$refs[name]
+            return ref?.$el || ref
+          })
+          .filter(Boolean)
+        if (!els.length) continue
+        const firstRect = els[0].getBoundingClientRect()
+        const lastRect = els[els.length - 1].getBoundingClientRect()
+        const xs = [
+          firstRect.left + firstRect.width / 2 - layerRect.left,
+          lastRect.left + lastRect.width / 2 - layerRect.left,
+        ].filter((x, index, arr) => index === 0 || Math.abs(x - arr[index - 1]) > 1)
+        if (!xs.length) continue
+        const buttonBottom = Math.max(firstRect.bottom, lastRect.bottom) - layerRect.top - 2
+        const labelY = 12
+        const mid = (xs[0] + xs[xs.length - 1]) / 2
+        let lines = []
+        if (xs.length === 1) {
+          lines = [{ x1: xs[0], y1: buttonBottom, x2: xs[0], y2: labelY - 2 }]
+        } else {
+          const mergeY = buttonBottom + 10
+          lines = [
+            ...xs.map((x) => ({ x1: x, y1: buttonBottom, x2: x, y2: mergeY })),
+            { x1: xs[0]-0.5, y1: mergeY, x2: xs[xs.length - 1]+0.5, y2: mergeY },
+            { x1: mid, y1: mergeY, x2: mid, y2: labelY - 2 },
+          ]
+        }
+        const labelX = mid
+        // 仅当卡片与该注释在水平和垂直方向都重叠时才隐藏该注释
+        const groupLeft = layerRect.left + Math.min(...xs) - 24
+        const groupRight = layerRect.left + Math.max(...xs) + 24
+        const visible = !cards.some((card) => {
+          const rect = card.getBoundingClientRect()
+          const verticalOverlap = rect.top < layerRect.bottom && rect.bottom > layerRect.top
+          const horizontalOverlap = rect.right > groupLeft && rect.left < groupRight
+          return verticalOverlap && horizontalOverlap
+        })
+        geometry.push({ key: group.key, label: group.label, lines, labelX, labelY, visible })
+      }
+      this.state.annotationGeometry = geometry
+
+      // 任一注释可见时，层可见
+      this.state.annotationsVisible = geometry.some((g) => g.visible)
     },
 
     ensureDate(dateInput) {
@@ -669,4 +800,64 @@ export default {
   },
 }
 </script>
+
+<style scoped>
+.board-body--annotated {
+  position: relative;
+}
+
+.toolbar-annotations {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 48px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  z-index: 0;
+}
+
+.toolbar-annotations--visible {
+  opacity: 1;
+}
+
+.toolbar-annotations__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.toolbar-annotations__group {
+  opacity: 1;
+  transition: opacity 0.18s ease;
+}
+
+.toolbar-annotations__group--hidden {
+  opacity: 0;
+}
+
+.toolbar-annotations__line {
+  stroke: #666;
+  stroke-width: 1;
+}
+
+.toolbar-annotations__label {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 11px;
+  line-height: 1.2;
+  color: #8b8b90;
+  white-space: nowrap;
+  padding: 2px 6px;
+  opacity: 1;
+  transition: opacity 0.18s ease;
+}
+
+.toolbar-annotations__label--hidden {
+  opacity: 0;
+}
+</style>
 

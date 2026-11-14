@@ -20,6 +20,7 @@
   left: 0;
   width: 100%;
   min-width: 0;
+  z-index: 1;
   // 四者同步：卡片长大的同时下面的卡也在让位，间距始终是 11px
   transition:
     left var(--motion-slow) var(--ease-standard),

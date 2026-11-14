@@ -264,7 +264,7 @@ const IDLE_CLOSE_DELAY = 10000
 const IDLE_CLOSE_RESET_DELAY = 20000
 // 自动关闭前的最后这么一段时间，整块面板淡下去：还剩 3s 才提醒，
 // 早了会显得一直在闪，晚了来不及反应
-const CLOSE_WARN_DELAY = 3000
+const CLOSE_WARN_DELAY = 4000
 // 倒计定时器醒来的间隔。够密，自动关闭的误差看不出来；够疏，白跑的轮询少
 const COUNTDOWN_TICK = 200
 // 正文末尾至少留几个空行，方便接着写下一条
