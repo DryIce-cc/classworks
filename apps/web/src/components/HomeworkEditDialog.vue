@@ -33,7 +33,7 @@
         <div ref="editorRow" class="d-flex">
           <div class="hw-editor-col flex-grow-1">
             <!-- 日期小标题 + 切换日期的按钮；没有下限，一直能往前翻，只在已经离开今天时给「回到今天」 -->
-            <div class="date-caption">
+            <div ref="dateCaption" class="date-caption">
               <!-- 平时是 text-medium-emphasis 那档灰字。只要看的不是今天就染黄，
                    位置、字号、行高一个字都没动。条件和「回到今天」那个按钮同源 -->
               <span class="day-label" :class="canGoToday ? 'text-yellow' : 'text-medium-emphasis'">{{ dayName }}的作业</span>
@@ -52,6 +52,7 @@
                 </v-btn>
               </Transition>
               <v-btn
+                ref="dateBtnPrev"
                 icon="mdi-chevron-left"
                 size="small"
                 variant="text"
@@ -83,6 +84,7 @@
                 </v-card>
               </v-menu>
               <v-btn
+                ref="dateBtnNext"
                 prepend-icon="mdi-chevron-right"
                 rounded="pill"
                 variant="text"
@@ -92,6 +94,19 @@
               >
                 {{ nextDayName }}
               </v-btn>
+              <!-- 「编辑日期」小注释：仅当前面板不是今天、或光标身处预定日期段时出现。
+                   照首页工具栏 Apple 注释那一套：11px 灰字 + 1px 灰叉线，只连
+                   两侧的上一天/下一天，不动中间的日历按钮；绝对定位浮在按钮上方、
+                   叠在最上面（pointer-events:none），不占布局位置 -->
+              <div class="date-note" :class="{ 'date-note--on': showDateNote }" aria-hidden="true">
+                <span class="date-note__label" :style="{ left: forkStem + '%' }">编辑日期</span>
+                <svg class="date-note__fork" viewBox="0 0 100 10" preserveAspectRatio="none">
+                  <line :x1="noteFork[0]" y1="10" :x2="noteFork[0]" y2="5" class="date-note__stroke" />
+                  <line :x1="noteFork[1]" y1="10" :x2="noteFork[1]" y2="5" class="date-note__stroke" />
+                  <line :x1="noteFork[0]" y1="5" :x2="noteFork[1]" y2="5" class="date-note__stroke" />
+                  <line :x1="forkStem" y1="5" :x2="forkStem" y2="0" class="date-note__stroke" />
+                </svg>
+              </div>
             </div>
 
             <!-- 编辑区：编辑器就是正文（content）的视图——正文里带着行首编号和 #，
@@ -158,16 +173,16 @@
       </v-card-text>
     </v-card>
 
-    <!-- 非今天段落的黄线：每段一根 1px 黄条，和箭头提示同一层（盖在卡片最外侧），
-         不会被卡片里的任何东西盖住或裁掉 -->
-    <div class="hwe-other-day-col" aria-hidden="true">
+    <!-- 非今天段落的黄线：每天一根黄条（两格粗），和箭头提示同一层（盖在卡片最外侧），
+         不会被卡片里的任何东西盖住或裁掉。整层走淡入淡出，段落归属变了不闪 -->
+    <TransitionGroup name="hwe-bar" tag="div" class="hwe-other-day-col" aria-hidden="true">
       <div
         v-for="(bar, index) in otherDayBars"
         :key="index"
         class="hwe-other-day-bar"
         :style="{ top: bar.top + 'px', height: bar.height + 'px' }"
       />
-    </div>
+    </TransitionGroup>
 
     <!-- 行指示箭头：浮在卡片之上（绝对定位、不占卡片排版），允许跨出卡片边界；
          尖端到目标行的距离写死 -->
@@ -263,6 +278,7 @@ import {
   findDayBlockEnd,
   headingTitleStart,
   isPlainReserveHeading,
+  lineReserveDays,
   parseReservations,
   parseReserveLine,
   reserveLine,
@@ -344,6 +360,8 @@ const HOLD_REPEAT_INTERVAL = 32
 // 那条是全局的，这一条只管这个面板
 const ZOOM_MIN = 50
 const ZOOM_MAX = 100
+// 箭头尖端探出对话框左边框外多少（视口像素）
+const ARROW_TIP_OUTSIDE = 8
 // 对话框 100% 时的宽度。缩放条不再改宽度，而是整体 zoom 缩（见 dialogZoomStyle）
 const DIALOG_BASE_WIDTH = 700
 // 卡片上按下去时，命中这些就不动焦点——它们各自有正经的焦点行为（编辑区要留着
@@ -411,6 +429,9 @@ export default {
       caretInLine: 0,
       // 行指示箭头：只在有提示时出现，指向提示说的那一行（不一定是光标行）
       arrowTop: 0,
+      // 三个日期按钮的中心（占按钮行宽的百分比）。注释三叉线布线用，
+      // 打开面板时现量，初始给个三等分的占位
+      noteFork: [40, 60],
       arrowLeft: 0,
       arrowVisible: false,
       arrowPlaying: false,
@@ -570,23 +591,46 @@ export default {
       return toDateString(new Date())
     },
     // 打开时停在哪一天。展示板给的是它正在看的那天，
+    // 「未来的作业」（FUTURE_DAY 伪日期）也是合法入口；
     // 拿不到（还没初始化）或格式不对时就从今天开始
     startDate() {
-      return /^\d{8}$/.test(this.initialDate) ? this.initialDate : this.todayString
+      return this.initialDate === FUTURE_DAY || /^\d{8}$/.test(this.initialDate)
+        ? this.initialDate
+        : this.todayString
+    },
+    // FUTURE_DAY 没有具体日期，凡是要从「这一天」出算的地方都拿今天顶上；
+    // 只有这一个假日期需要特判
+    anchorDate() {
+      return this.currentDate === FUTURE_DAY ? this.todayString : this.currentDate
     },
     currentDateObj() {
-      return parseDateString(this.currentDate)
+      return parseDateString(this.anchorDate)
     },
     dayName() {
-      return formatDayName(this.currentDate)
+      return this.currentDate === FUTURE_DAY ? '未来' : formatDayName(this.currentDate)
     },
     // 「下一天」按钮上的文字，直接告诉用户会跳到哪一天
     nextDayName() {
-      return formatDayName(shiftDateString(this.currentDate, 1))
+      return formatDayName(shiftDateString(this.anchorDate, 1))
     },
     // 已经不在今天了才给「回到今天」。日期没有下限，「上一天」一直能翻，不用收起
     canGoToday() {
       return !!this.currentDate && this.currentDate !== this.todayString
+    },
+    // 左右两个日期按钮的中心中点（百分比）——「编辑日期」三叉线的竖柱要落在这
+    forkStem() {
+      const f = this.noteFork
+      return Math.round((f[0] + f[1]) / 2)
+    },
+    // 「编辑日期」注释要不要显示：当前面板不是今天，或光标所在段归属的日子
+    // 不是这一天（即预定到别的日子的段）时才出现
+    showDateNote() {
+      if (!this.currentDate) return false
+      if (this.currentDate !== this.todayString) return true
+      const rows = this.content.split('\n')
+      const owners = lineReserveDays(rows, this.currentDate, this.todayString)
+      const owner = owners[this.currentLineIndex]
+      return !!owner && owner !== this.currentDate
     },
 // 「的 xx」那个 xx 用光标所在那一节的小标题名。光标停在标题行上就用它自己，
     // 在正文里就是管着它的那一行标题；都没有就空着，面板退回「的作业」
@@ -703,6 +747,7 @@ export default {
         // 放到动画收尾再做（见 focusIfPending）。动画结束前也不挡打字
         this.pendingCaretToEnd = true
         this.focusAndSync()
+        this.$nextTick(() => this.measureDateNoteFork())
         // 等正文读进来、高度定下来再量面板；否则高卡片会按加载中的高度
         // 算出偏大的落点，长开之后才发现真实高度更矮，看起来就是先过高再变矮
         this.$nextTick(this.startOpenMorph)
@@ -890,6 +935,23 @@ export default {
       if (this.dialogVisible) this.startCloseCountdown(IDLE_CLOSE_RESET_DELAY)
     },
 
+    // 量左右两个日期按钮（‹ ›）的中心，换算成占当前所在行的百分比，
+    // 给「编辑日期」三叉线布线（中间日历按钮不连）。面板缩放不影响——
+    // 比例是固定的；只有正文换大字等会影响 v-btn 尺寸的情况需要重量，
+    // 打开面板时量一次就够
+    measureDateNoteFork() {
+      const caption = this.$refs.dateCaption
+      const prev = this.$refs.dateBtnPrev?.$el ?? this.$refs.dateBtnPrev
+      const next = this.$refs.dateBtnNext?.$el ?? this.$refs.dateBtnNext
+      if (!caption || !prev || !next) return
+      const captionRect = caption.getBoundingClientRect()
+      const width = captionRect.width || 1
+      const center = (el) => {
+        const r = el.getBoundingClientRect()
+        return Math.round((((r.left + r.width / 2) - captionRect.left) / width) * 1000) / 10
+      }
+      this.noteFork = [center(prev), center(next)]
+    },
     // 切到某一天：没访问过就读存档存成草稿，访问过就直接用草稿
     async loadContent(dateString) {
       this.currentDate = dateString
@@ -932,9 +994,10 @@ export default {
       this.renumberNow({ from: start + text.length })
     },
 
-    // 过去的日子也翻得动，所以两个方向都不设限
+    // 过去的日子也翻得动，所以两个方向都不设限。
+    // 「未来」面板把自己当成今天：上一天 = 昨天，下一天 = 明天
     shiftDate(offset) {
-      this.switchDate(shiftDateString(this.currentDate, offset))
+      this.switchDate(shiftDateString(this.anchorDate, offset))
     },
     goToday() {
       this.switchDate(this.todayString)
@@ -1319,6 +1382,15 @@ export default {
       this.currentLineEnd = end
       const prefix = this.listMap.lines[index].length - this.listMap.bodies[index].length
       this.caretInLine = Math.max(0, Math.min(caret - start - prefix, this.listMap.bodies[index].length))
+      // 光标停进「展示卡里会显示分割线的空行」：箭头提示指向它
+      if (
+        !this.hasSelection &&
+        !this.coach &&
+        this.isDividerLine(index)
+      ) {
+        this.showCoach('divider', index, '空行会显示为分割线', '')
+        return
+      }
       this.syncCoach()
       this.updateArrow()
     },
@@ -1349,6 +1421,17 @@ export default {
       this.coach = null
       this.arrowVisible = false
     },
+    // 第 index 行是不是「展示卡里会显示分割线」的空行（和编辑器同一个口径：
+    // 上下都有正文、连续空行取第一行）
+    isDividerLine(index) {
+      const lines = String(this.content ?? '').split('\n')
+      if (index < 0 || index >= lines.length) return false
+      if (lines[index].trim() !== '') return false
+      if (index > 0 && lines[index - 1].trim() === '') return false
+      const above = lines.slice(0, index).some((l) => l.trim() !== '')
+      const below = lines.slice(index + 1).some((l) => l.trim() !== '')
+      return above && below
+    },
     // 每次选区/正文变化都来问一遍：这条提示还该不该挂在那儿
     syncCoach() {
       const coach = this.coach
@@ -1363,6 +1446,16 @@ export default {
         const numbered = this.listMap.numbers[coach.line] > 0
         const refused = !!this.getEditor()?.isLineRefused?.(coach.line)
         if (numbered !== coach.numbered || refused !== coach.refused) this.clearCoach()
+        return
+      }
+      if (coach.type === 'divider') {
+        // 光标仍在那一行、它还是空行（= 仍是分割线）时提示留着
+        const still =
+          this.currentLineIndex === coach.line &&
+          !this.hasSelection &&
+          this.currentLine.trim() === '' &&
+          this.isDividerLine(this.currentLineIndex)
+        if (!still) this.clearCoach()
         return
       }
       // 智能粘贴 / 预定：动光标或改字就算实质交互，收掉
@@ -1416,12 +1509,12 @@ export default {
       // 箭头尖端在 SVG 局部坐标 y=36，对准目标行的垂直中心
       this.arrowTop = (centerInViewport - colRect.top) / zoom - 36
 
-      // 水平方向以行号栏左边缘为基准，箭头整体从它左边伸出来、允许跨出卡片边界
+      // 水平方向：箭头整体左移出对话框，尖端落在对话框左边框外侧一点。
+      // arrowCol 相对 .homework-dialog-content 定位、且在 zoom 子树里，
+      // 坐标要除回去；尖端在 SVG 局部 x=196
       const content = document.querySelector('.homework-dialog-content')
       if (content) {
-        const contentRect = content.getBoundingClientRect()
-        const anchorLeft = rect.gutterLeft ?? rect.textLeft ?? root.getBoundingClientRect().left
-        this.arrowLeft = (anchorLeft - contentRect.left) / zoom - 196
+        this.arrowLeft = -196 - ARROW_TIP_OUTSIDE / zoom
       }
 
       // 换了目标行才把描线动画重播一遍
@@ -1434,7 +1527,7 @@ export default {
         })
       }
     },
-    // 非今天段落的黄线：每段一根，盖在卡片最外侧那一条覆盖层上。
+    // 非今天段落的黄线：每天一根，盖在卡片最外侧那一条覆盖层上。
     // 和箭头提示一样挂出去、盖住所有对话框内元素——卡片里面画的
     // 东西不管 z-index 给多大，换了底色/牌面就位
     updateOtherDayBars() {
@@ -1598,10 +1691,10 @@ export default {
         if (chip.date !== this.currentDate && this.content !== before) {
           this.$nextTick(() => {
             if (!this.dialogVisible) return
-            // 「预定日期」「之后的每一天」刷黄——和预定标记本身同一款黄
+            // 「预定日期」「未来的每一天」刷黄——和预定标记本身同一款黄
             const bottom =
               chip.date === FUTURE_DAY
-                ? [{ text: '作业会显示在' }, { text: '之后的每一天', yellow: true }]
+                ? [{ text: '作业会显示在' }, { text: '未来的每一天', yellow: true }]
                 : [{ text: '作业会显示到' }, { text: word, yellow: true }, { text: '结束' }]
             this.showCoach('reserve', this.currentLineIndex, '已预定作业', bottom)
           })
@@ -2191,11 +2284,63 @@ export default {
 
 /* 日期小标题：右侧放切换日期的按钮 */
 .date-caption {
+  position: relative;
   display: flex;
   align-items: center;
   font-size: 0.8rem;
   line-height: 1.5;
   margin-bottom: 2px;
+}
+
+/* 「编辑日期」小注释：照首页工具栏 Apple 注释那一套：11px 灰字标签 + 1px 灰叉线，
+   只连两侧的上一天/下一天（不碰中间日历按钮）。
+   position:absolute + pointer-events:none，直接叠在面板正文上面、不占布局位置；
+   出现/消失只淡 opacity。位置打开面板时按按钮实测算好，见 measureDateNoteFork */
+.date-note {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  height: 22px;
+  user-select: none;
+  pointer-events: none;
+  z-index: 10;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.18s ease,
+    visibility 0.18s ease;
+}
+
+.date-note--on {
+  opacity: 1;
+  visibility: visible;
+}
+
+.date-note__fork {
+  position: absolute;
+  top: 11px;
+  left: 0;
+  width: 100%;
+  height: 11px;
+}
+
+.date-note__stroke {
+  stroke: #666;
+  stroke-width: 1;
+  fill: none;
+  /* 面板缩放时线宽不跟着变粗 */
+  vector-effect: non-scaling-stroke;
+}
+
+.date-note__label {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: 11px;
+  line-height: 1.2;
+  color: #8b8b90;
+  white-space: nowrap;
 }
 
 /* 编辑区。编辑器就是正文本身，编号／# 画在它自己的 gutter 上（见 HomeworkEditor），
@@ -2229,15 +2374,16 @@ export default {
 }
 
 /* ===== 非今天段落的黄线 ===== */
-/* 每段一根 1px 黄条。和箭头提示同一层（都盖在对话框最外层）——
-   卡片里的任何元素画多少 z-index 都在它下面。颜色就是「非当日作业」的代表色，
-   和展示卡的边上黄线、小标题里的日子词同色 */
+/* 每天一根黄条。以 v-card 的 1px 边框为一格，两格粗：一格压在边框上，一格落进框里。
+   和箭头提示同一层（都盖在对话框最外层）——卡片里的任何元素画多少 z-index 都在它下面。
+   颜色就是「非当日作业」的代表色，和展示卡的边上黄线、小标题里的日子词同色。
+   整层淡入淡出只动 opacity */
 .hwe-other-day-col {
   position: absolute;
   left: 0;
   top: 0;
   bottom: 0;
-  width: 1px;
+  width: 2px;
   pointer-events: none;
   z-index: 1;
 }
@@ -2245,8 +2391,18 @@ export default {
 .hwe-other-day-bar {
   position: absolute;
   left: 0;
-  width: 1px;
+  width: 2px;
   background: #ffeb3b;
+}
+
+.hwe-bar-enter-active,
+.hwe-bar-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.hwe-bar-enter-from,
+.hwe-bar-leave-to {
+  opacity: 0;
 }
 
 /* ===== 行指示箭头 ===== */
@@ -2326,7 +2482,7 @@ export default {
   text-anchor: middle;
 }
 
-/* 预定那条的「预定日期」「之后的每一天」：黄色就是「非当日作业」的代表色 */
+/* 预定那条的「预定日期」「未来的每一天」：黄色就是「非当日作业」的代表色 */
 .homework-arrow-hint-yellow {
   fill: #ffeb3b;
 }

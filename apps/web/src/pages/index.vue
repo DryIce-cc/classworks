@@ -658,13 +658,12 @@ export default {
     },
 
     // 编辑入口，key 就是科目名；对话框初始停在哪一天由 options.date 给：
-    // 卡片上点的是哪一天就进哪一天，没给就跟着展示板正在看的那天（点标题区走这条）
+    // 卡片上点的是哪一天就进哪一天，没给就跟着展示板正在看的那天（点标题区走这条）。
+    // 「未来的作业」（FUTURE_DAY 伪日期）也是合法入口——点卡片里未来的那一段，
+    // 进「未来的作业」编辑框，这是它唯一的入口
     openDialog(key, options = {}) {
       this.currentEditSubject = key
-      // 「未来」段落暂时没有直接编辑入口（内容只走预定流程维护）：
-      // 传回未来伪日期就退回当前所看的那天，免得面板拿它当真日期去算
-      this.state.editDate =
-        options.date && options.date !== FUTURE_DAY ? options.date : this.state.dateString
+      this.state.editDate = options.date || this.state.dateString
       this.state.dialogOrigin = options.origin || null
       this.state.dialogVisible = true
     },
