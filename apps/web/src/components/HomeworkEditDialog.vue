@@ -107,6 +107,7 @@
                 :model-value="content"
                 @update:model-value="onEditorUpdate"
                 @selection-change="onEditorSelection"
+                @coach="onEditorCoach"
               />
             </div>
 
@@ -146,8 +147,6 @@
             :bottom-keys="bottomKeys"
             :show-bottom-keys="showBottomKeys"
             :pad-keys="padKeys"
-            :can-end-line="canEndLine"
-            :at-section-start="atSectionStart"
             :caret-at-line-start="caretAtLineStart"
             @insert="insertAtCursor"
             @paste="pasteFromClipboard"
@@ -160,6 +159,56 @@
         </div>
       </v-card-text>
     </v-card>
+
+    <!-- 行指示箭头：浮在卡片之上（绝对定位、不占卡片排版），允许跨出卡片边界；
+         尖端到目标行的距离和原先占位列版时保持一致 -->
+    <div
+      ref="arrowCol"
+      class="homework-arrow-col"
+      :class="{ 'homework-arrow-off': !arrowVisible }"
+      :style="{ left: arrowLeft + 'px' }"
+    >
+      <div ref="arrowZone" class="homework-arrow-zone" :style="{ top: arrowTop + 'px' }">
+        <div :class="['homework-arrow', { play: arrowPlaying }]">
+          <svg width="208" height="88" viewBox="0 0 208 88">
+            <defs>
+              <path id="hwArrowTextTop" d="M12,46 Q104,26 196,26" />
+              <path id="hwArrowTextBottom" d="M12,76 Q104,56 196,56" />
+              <!-- 整行文字背后的软阴影条：只盖住文字那一段弧（弧线中段），再模糊淡出 -->
+              <path id="hwArrowRibbonTop" d="M26.72,42.93 Q94.8,29.31 162.88,26.65" />
+              <path id="hwArrowRibbonBottom" d="M26.72,72.93 Q94.8,59.31 162.88,56.65" />
+              <!-- 高斯模糊：把描边软化成阴影条 -->
+              <filter id="hwArrowRibbonBlur" x="-30%" y="-350%" width="160%" height="800%" color-interpolation-filters="sRGB">
+                <feGaussianBlur stdDeviation="5.5" />
+              </filter>
+            </defs>
+            <!-- 阴影条在最底：先画；箭身／箭头／文字依次盖在它上面 -->
+            <g class="homework-arrow-fade homework-arrow-fade-top">
+              <use href="#hwArrowRibbonTop" class="homework-arrow-ribbon" filter="url(#hwArrowRibbonBlur)" />
+            </g>
+            <g class="homework-arrow-fade homework-arrow-fade-bottom">
+              <use href="#hwArrowRibbonBottom" class="homework-arrow-ribbon" filter="url(#hwArrowRibbonBlur)" />
+            </g>
+            <path class="homework-arrow-shaft" d="M12,56 Q104,36 196,36" pathLength="1" />
+            <path class="homework-arrow-head" d="M182,28 L196,36 L182,44" pathLength="1" />
+            <g class="homework-arrow-fade homework-arrow-fade-top">
+              <text class="homework-arrow-hint">
+                <textPath href="#hwArrowTextTop" startOffset="43%" text-anchor="middle">{{
+                  arrowHintTop
+                }}</textPath>
+              </text>
+            </g>
+            <g class="homework-arrow-fade homework-arrow-fade-bottom">
+              <text class="homework-arrow-hint">
+                <textPath href="#hwArrowTextBottom" startOffset="45%" text-anchor="middle">{{
+                  arrowHintBottom
+                }}</textPath>
+              </text>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </div>
 
     <!-- 对话框外的一句提示：点哪儿都算完成编辑（点遮罩、点这句都一样）。
          压在对话框正下方、水平居中，只用排版和字色区分层级，不加底衬。
@@ -373,6 +422,16 @@ export default {
       currentLineEnd: 0,
       // 光标在这一行里的第几个字
       caretInLine: 0,
+      // 行指示箭头：只在有提示时出现，指向提示说的那一行（不一定是光标行）
+      arrowTop: 0,
+      arrowLeft: 0,
+      arrowVisible: false,
+      arrowPlaying: false,
+      arrowHintTop: '',
+      arrowHintBottom: '',
+      lastArrowLine: -1,
+      // 当前挂着的提示：{ type, line, caret, content }。type 决定什么时候收
+      coach: null,
       // 多选的整行范围（{ start, end }），只选一行时是 null。
       // 放在 data 里跟着 updateCurrentLine 一起更新——computed 里读
       // selectionStart 既不响应又可能炸，面板得靠它知道自己是不是在改整块
@@ -434,9 +493,12 @@ export default {
       if (event && event.key !== 'editor.zoom') return
       this.editorZoom = getSetting('editor.zoom') || 100
     })
+    // 编辑器挂上后补挂滚动监听（eager 打开时编辑器在挂载阶段就已存在）
+    this.$nextTick(() => this.attachArrowScroll())
   },
   beforeUnmount() {
     this.stopHoldRepeat()
+    this.detachArrowScroll()
     window.clearTimeout(this._zoomFocusTimer)
     document.removeEventListener('pointerdown', this.handlePressStart, true)
     document.removeEventListener('pointerup', this.handlePressEnd, true)
@@ -611,23 +673,6 @@ export default {
     caretAtLineStart() {
       return !this.hasSelection && this.caretInLine === 0
     },
-    // 光标上面那一行。正文最上面时是空串
-    lineAbove() {
-      if (this.currentLineStart <= 0) return ''
-      const end = this.currentLineStart - 1
-      return this.content.slice(this.content.lastIndexOf('\n', end - 1) + 1, end)
-    },
-    // 光标停在一个空行上，它不是文首、上面那行也不是空的：这一行是新起一段的
-    // 开头，换行那个键改叫「分段」。做的事一样，只是名字说清这一步的用途
-    atSectionStart() {
-      if (this.hasSelection || this.currentBodyLine !== '') return false
-      return this.currentLineStart > 0 && this.lineAbove.trim() !== ''
-    },
-    // 换行只在「这一行真有内容」的时候才亮：光秃秃一个数字、或者只有标点，
-    // 现在换行只会把没写完的东西切两半
-    canEndLine() {
-      return hasContent(this.currentBodyLine)
-    },
   },
   watch: {
     // 日期选择器收起来之后把焦点还给输入框。
@@ -670,6 +715,13 @@ export default {
         // 等正文读进来、高度定下来再量面板；否则高卡片会按加载中的高度
         // 算出偏大的落点，长开之后才发现真实高度更矮，看起来就是先过高再变矮
         this.$nextTick(this.startOpenMorph)
+        // 新开一次：上一次的提示和箭头行号作废
+        this.coach = null
+        this.lastArrowLine = -1
+        this.$nextTick(() => {
+          this.attachArrowScroll()
+          this.updateArrow()
+        })
       } else {
         this.stopCloseCountdown()
       }
@@ -1276,6 +1328,136 @@ export default {
       this.currentLineEnd = end
       const prefix = this.listMap.lines[index].length - this.listMap.bodies[index].length
       this.caretInLine = Math.max(0, Math.min(caret - start - prefix, this.listMap.bodies[index].length))
+      this.syncCoach()
+      this.updateArrow()
+    },
+    // 挂一条行提示。editor / 预定那边只管说「哪一行、写什么字」，
+    // 什么时候收掉统一在这里管；存的是挂上那一刻的光标和正文，之后拿它们比
+    showCoach(type, line, top, bottom) {
+      const sel = this.getEditor()?.getSelection?.()
+      this.coach = {
+        type,
+        line,
+        anchor: sel?.anchor ?? 0,
+        caret: sel?.head ?? 0,
+        content: this.content,
+        numbered: this.listMap.numbers[line] > 0,
+        refused: !!this.getEditor()?.isLineRefused?.(line),
+        // 滚出去一次就收；收了不再回来（指向行早晚会被永久带走，带了提示也跟着走）
+        dismissed: false,
+      }
+      this.arrowHintTop = top
+      this.arrowHintBottom = bottom
+      this.lastArrowLine = -1
+      this.$nextTick(() => this.updateArrow())
+    },
+    clearCoach() {
+      this.coach = null
+      this.arrowVisible = false
+    },
+    // 每次选区/正文变化都来问一遍：这条提示还该不该挂在那儿
+    syncCoach() {
+      const coach = this.coach
+      const sel = this.getEditor()?.getSelection?.()
+      if (!coach || !sel) return
+      if (coach.type === 'number') {
+        // 光标离开这一行的行首就收
+        const atHead =
+          this.currentLineIndex === coach.line && !this.hasSelection && this.caretInLine === 0
+        if (!atHead) return this.clearCoach()
+        // 这一行的编号被切掉了（点行号栏、按空格）也收
+        const numbered = this.listMap.numbers[coach.line] > 0
+        const refused = !!this.getEditor()?.isLineRefused?.(coach.line)
+        if (numbered !== coach.numbered || refused !== coach.refused) this.clearCoach()
+        return
+      }
+      // 智能粘贴 / 预定：动光标或改字就算实质交互，收掉
+      if (sel.anchor !== coach.anchor || sel.head !== coach.caret || this.content !== coach.content) {
+        this.clearCoach()
+      }
+    },
+    // 箭头跟着光标所在行走：CodeMirror 给出的是光标行盒的视口坐标，
+    // 换算到箭头列自己的局部坐标（整个面板 zoom 过，视口像素要除以缩放比例）
+    updateArrow() {
+      const col = this.$refs.arrowCol
+      const editor = this.getEditor()
+      if (!col || !editor || !editor.getLineRect) return
+      // 没有提示就不摆箭头——原来那版「始终跟着光标」只是占位 demo
+      if (!this.coach) {
+        this.arrowVisible = false
+        return
+      }
+      this.attachArrowScroll()
+      const rect = editor.getLineRect(this.coach.line)
+      const root = editor.$el
+      if (!rect || !root) {
+        this.arrowVisible = false
+        return
+      }
+
+      const zoom = (this.editorZoom || 100) / 100
+      const colRect = col.getBoundingClientRect()
+      const centerInViewport = (rect.top + rect.bottom) / 2
+
+      // 指的是哪一行，就跟哪一行的滚动容器对齐：对话框比屏幕高时是卡片自己滚
+      // （Vuetify 给 .hw-card 加的 overflow-y: auto），编辑器内部一般不滚；
+      // 指向的那一行被滚出可视范围：箭头收起，且本次提示不再回来
+      if (this.coach.dismissed) {
+        this.arrowVisible = false
+        return
+      }
+      const card = document.querySelector('.homework-dialog-content .hw-card')
+      const clipTop = card ? card.getBoundingClientRect().top : 0
+      const clipBottom = card ? card.getBoundingClientRect().bottom : window.innerHeight
+      this.arrowVisible = centerInViewport >= clipTop && centerInViewport <= clipBottom
+      if (!this.arrowVisible) {
+        // 滚出去一次就永久收起（换新提示时 coach 是新对象，dismissed 归零）
+        this.coach.dismissed = true
+        return
+      }
+
+      // 箭头尖端在 SVG 局部坐标 y=36，对准目标行的垂直中心
+      this.arrowTop = (centerInViewport - colRect.top) / zoom - 36
+
+      // 水平方向以行号栏左边缘为基准，箭头整体从它左边伸出来、允许跨出卡片边界
+      const content = document.querySelector('.homework-dialog-content')
+      if (content) {
+        const contentRect = content.getBoundingClientRect()
+        const anchorLeft = rect.gutterLeft ?? rect.textLeft ?? root.getBoundingClientRect().left
+        this.arrowLeft = (anchorLeft - contentRect.left) / zoom - 196
+      }
+
+      // 换了目标行才把描线动画重播一遍
+      if (this.coach.line !== this.lastArrowLine) {
+        this.lastArrowLine = this.coach.line
+        this.arrowPlaying = false
+        this.$nextTick(() => {
+          if (this.$refs.arrowZone) void this.$refs.arrowZone.offsetWidth
+          this.arrowPlaying = true
+        })
+      }
+    },
+    // 滚动时箭头跟着走。对话框比屏幕高时是卡片自己滚（Vuetify 给 .hw-card 加的
+    // overflow-y: auto，见 .hw-card），编辑器内部一般不滚；两处都挂上，
+    // 哪处真滚动起来都能收到
+    attachArrowScroll() {
+      const root = this.getEditor()?.$el
+      const scroller = root?.querySelector('.cm-scroller')
+      const card = document.querySelector('.homework-dialog-content .hw-card')
+      const targets = [scroller, card].filter((el) => el && !this._arrowScrollers?.some((s) => s.el === el))
+      if (!targets.length) return
+      this._arrowScrollers = this._arrowScrollers || []
+      for (const el of targets) {
+        const handler = () => this.updateArrow()
+        el.addEventListener('scroll', handler, { passive: true })
+        this._arrowScrollers.push({ el, handler })
+      }
+    },
+    detachArrowScroll() {
+      for (const { el, handler } of this._arrowScrollers || []) {
+        el.removeEventListener('scroll', handler)
+      }
+      this._arrowScrollers = null
     },
     // 用户在编辑框里改了什么：正文跟上来，当前行／选区跟着刷一遍
     onEditorUpdate(value) {
@@ -1291,6 +1473,21 @@ export default {
     // 兜底（页面上任何选区都触发它，还得自己筛），现在只剩这一路
     onEditorSelection() {
       this.updateCurrentLine()
+    },
+    // 编辑器报上来的两条提示：删除键按在序号行行首之后又回车（number）、
+    // 智能粘贴把首行整理成了 # 行（paste）。等这一拍落定再挂，
+    // 免得被随后那笔补号/重排当成「又改了正文」当场收掉
+    onEditorCoach(payload) {
+      const line = payload?.line
+      if (!Number.isInteger(line) || line < 0) return
+      this.$nextTick(() => {
+        if (!this.dialogVisible) return
+        if (payload.type === 'number') {
+          this.showCoach('number', line, '轻点即可切换编号', '（或按键盘Space键）')
+        } else if (payload.type === 'paste') {
+          this.showCoach('paste', line, '已智能粘贴', '“#”显示为小标题')
+        }
+      })
     },
     syncEditor(anchor) {
       const editor = this.getEditor()
@@ -1326,6 +1523,8 @@ export default {
       this.editorZoom = zoom
       setSetting('editor.zoom', zoom)
       this.keepFocusDuringZoom()
+      // 缩放比例变了，箭头要按新的坐标重算一遍
+      this.$nextTick(() => this.updateArrow())
     },
     // 焦点一掉进缩放条就立刻还给正文。滑块本身可聚焦（thumb 和 range input），
     // 靠 mousedown.prevent + 松手后的定时兜底都不够干脆：前者拦不住内部的 focus()，
@@ -1383,7 +1582,20 @@ export default {
     tapChip(chip, row) {
       const word = chipLabel(chip)
       if (row?.reserve) {
+        const before = this.content
         this.chooseDay(word, chip.date)
+        // 点的是正在编辑的那天 = 去掉日期，不算「预定」；正文没变也不算成功
+        if (chip.date !== this.currentDate && this.content !== before) {
+          this.$nextTick(() => {
+            if (!this.dialogVisible) return
+            this.showCoach(
+              'reserve',
+              this.currentLineIndex,
+              '已预定作业',
+              `作业会显示到${word}结束`,
+            )
+          })
+        }
         return
       }
       this.insertWord(word, row, chip)
@@ -2020,6 +2232,105 @@ export default {
 :deep(.v-chip) {
   cursor: pointer;
   user-select: none;
+}
+
+/* ===== 行指示箭头 ===== */
+.homework-arrow-col {
+  /* 浮在卡片之上：绝对定位（不占排版），left 由脚本按编辑器左边缘算，
+     允许跨出卡片边界，绘制在卡片上层 */
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 208px;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease-standard, ease);
+}
+
+.homework-arrow-zone {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 208px;
+  height: 96px;
+  z-index: 1;
+}
+
+.homework-arrow-off {
+  opacity: 0;
+}
+
+.homework-arrow {
+  position: absolute;
+  inset: 0;
+}
+
+.homework-arrow svg {
+  display: block;
+  overflow: visible;
+}
+
+.homework-arrow-shaft,
+.homework-arrow-head {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 1;
+}
+
+.homework-arrow.play .homework-arrow-shaft {
+  animation: hwArrowDraw 0.3s ease-out forwards;
+}
+
+.homework-arrow.play .homework-arrow-head {
+  animation: hwArrowDraw 0.16s ease-out 0.22s forwards;
+}
+
+@keyframes hwArrowDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* 整行文字背后的软阴影条：沿文字弧线拉一条粗描边、再模糊，
+   把背景里的正文／行号压暗，比逐字描边干净 */
+.homework-arrow-ribbon {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.6);
+  stroke-width: 20px;
+  stroke-linecap: round;
+}
+
+/* 提示文字：纯色（不走透明度） */
+.homework-arrow-hint {
+  fill: #ffffff;
+  font-size: 12px;
+  font-family: inherit;
+  text-anchor: middle;
+}
+
+.homework-arrow-fade {
+  opacity: 0;
+}
+
+/* 文字渐显比原来提前；上文字先出、下文字晚一点点 */
+.homework-arrow.play .homework-arrow-fade-top {
+  animation: hwArrowHintFade 0.5s ease 0.2s forwards;
+}
+
+.homework-arrow.play .homework-arrow-fade-bottom {
+  animation: hwArrowHintFade 0.5s ease 0.7s forwards;
+}
+
+@keyframes hwArrowHintFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 </style>

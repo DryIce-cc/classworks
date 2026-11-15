@@ -88,7 +88,6 @@
           color="error"
           variant="tonal"
           title="删除"
-          aria-label="删除"
           @mousedown.prevent
           @pointerdown="$emit('hold-start')"
         >
@@ -98,17 +97,12 @@
         <v-btn
           class="keypad-btn keypad-word"
           size="small"
-          :variant="canEndLine ? 'flat' : 'tonal'"
-          :color="canEndLine ? 'primary' : undefined"
+          variant="tonal"
           @mousedown.prevent
           @click="$emit('next-line')"
         >
-          {{ atSectionStart ? '分段' : '换行' }}
+          换行
         </v-btn>
-        <!-- 停在行首时空格没意义（顶头补空格只是个前导空格），
-             那一格改成「这一行是不是小标题」。# 不再是一个塞进正文的字，
-             而是编号栏那一格的记号：切过去 = 变成小标题，再按一下变回普通行。
-             两边对得上：左边点一下摘 #，这边按一下摘 # -->
         <v-btn
           class="keypad-btn keypad-word"
           size="small"
@@ -191,16 +185,6 @@ export default {
     padKeys: {
       type: Array,
       default: () => ['', ''],
-    },
-    // 「换行」那个键亮不亮：这一行真有内容才亮
-    canEndLine: {
-      type: Boolean,
-      default: false,
-    },
-    // 这一行是新起一段的开头：键上的字从「换行」改成「分段」
-    atSectionStart: {
-      type: Boolean,
-      default: false,
     },
     // 光标停在行首：空格那格改成切换小标题的 #
     caretAtLineStart: {

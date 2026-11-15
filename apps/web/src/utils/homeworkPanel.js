@@ -43,11 +43,11 @@ export const BOTTOM_KEYS = ['张', '页', '课', '题']
 const MEASURE_CHARS = new RegExp(`[${BOTTOM_KEYS.join('')}]`, 'g')
 
 // 自动建议最后一页的第一行
-const CONTENT_ROW = ['正面', '反面']
+const CONTENT_ROW = ['正面', '反面', '不做', '做完']
 
 // 收尾建议。词上不带逗号：逗号由这一行的 comma 标记来补（见 panelRows 与 insertWord）。
 // 「做完」是个整句收尾，前面顶个逗号反而断气，所以它自己 comma: false 覆盖掉行级的
-const SUGGEST_WORDS = [{ word: '做完', comma: false }, '明天上课对答案', '核对群里或板报的答案']
+const SUGGEST_WORDS = ['明天上课对答案', '核对群里或板报的答案']
 
 // 这一行剩下的中英文字：数字、标点、空格、前后缀全摘掉。
 // 中文标点不算内容，「订正，默写」和「订正默写」要一样看待；

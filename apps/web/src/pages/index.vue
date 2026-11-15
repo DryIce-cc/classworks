@@ -25,7 +25,7 @@
         :disabled="!sortedItems.length"
         icon="mdi-camera-outline"
         variant="text"
-        title="截图并复制（Ctrl+C）"
+        title="截图并复制到剪贴板（Ctrl+C）"
         :loading="state.capturing"
         @click="captureBoard"
       />
@@ -398,7 +398,7 @@ export default {
         { key: 'screenshot', label: '截图', refs: ['btnScreenshot'] },
         { key: 'date', label: '查看日期', refs: ['btnDatePrev', 'btnDateNext'] },
         { key: 'font', label: '字体大小', refs: ['btnFontOut', 'btnFontIn'] },
-        { key: 'settings', label: '设置', refs: ['btnSettings'] },
+        // { key: 'settings', label: '设置', refs: ['btnSettings'] },
       ]
       const geometry = []
       for (const group of groups) {

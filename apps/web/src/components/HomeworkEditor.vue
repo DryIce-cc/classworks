@@ -27,7 +27,7 @@ const props = defineProps({
   // homeworkList / homeworkReserve 的既有口径，编辑框这边不另立一套
   modelValue: { type: String, default: '' },
 })
-const emit = defineEmits(['update:modelValue', 'selection-change'])
+const emit = defineEmits(['update:modelValue', 'selection-change', 'coach'])
 
 // ===== 行列记号的口径 =====
 
@@ -221,6 +221,8 @@ function isRefused(state, pos) {
 
 function toggleRefuse(view, pos) {
   view.dispatch({ effects: setRefuse.of({ pos, on: !isRefused(view.state, pos) }) })
+  // 「这一行要不要编号」变了，外面那层面板（行提示、空行判断）得跟着刷一遍
+  emit('selection-change', selectionPayload())
 }
 
 // ===== 藏起记号、给日子词和标题名上色 =====
@@ -447,6 +449,15 @@ function lineHeadIndex(view) {
   return -1
 }
 
+// 提示：回车之后光标正好停在某一行的行首，就把「删除键摘不掉编号」这条报给面板。
+// 光标不在行首（比如已经并到上一行末尾）就不报——那时候已经没有「该行」可言
+function emitNumberCoach() {
+  const sel = view.state.selection.main
+  const line = view.state.doc.lineAt(sel.head)
+  if (sel.head !== line.from + markerLen(line.text)) return
+  emit('coach', { type: 'number', line: line.number - 1 })
+}
+
 // 回车。行首回车 = 在这一行上面插一个空行（这就是「分段」）；别处回车 = 把这一行
 // 劈成两半。新行不挂号：空行不算一条作业，编号栏上摆的是「写上字就是第几号」的
 // 虚拟序号，真敲上字才把上一行的号接上来。
@@ -459,6 +470,10 @@ function enterAt(view) {
   }
   const line = view.state.doc.lineAt(sel.head)
   const mlen = markerLen(line.text)
+  // 上一次删除键按在序号行行首上：这下车之后光标停在行首就该提示怎么切编号。
+  // 只消费一次
+  const afterHeadDelete = headDeletePending
+  headDeletePending = false
   if (sel.head <= line.from + mlen) {
     // 光标跟着原来这一行走，落到它挪下去之后的新行首（这一行一个字没动，
     // 记号照旧挡在前面，所以落点要加上记号那一截）。
@@ -469,6 +484,7 @@ function enterAt(view) {
       changes: { from: line.from, insert: '\n' },
       selection: EditorSelection.cursor(line.from + 1 + mlen),
     })
+    if (afterHeadDelete) emitNumberCoach()
     return true
   }
   // 行末回车：新的空行不往正文里写号，编号栏上的虚拟序号照旧会显示
@@ -479,6 +495,7 @@ function enterAt(view) {
       changes: { from: sel.head, insert: '\n' },
       selection: EditorSelection.cursor(sel.head + 1),
     })
+    if (afterHeadDelete) emitNumberCoach()
     return true
   }
   const map = docMap(view.state)
@@ -488,8 +505,14 @@ function enterAt(view) {
     changes: { from: sel.head, insert: '\n' + prefix },
     selection: EditorSelection.cursor(sel.head + 1 + prefix.length),
   })
+  if (afterHeadDelete) emitNumberCoach()
   return true
 }
+
+// 「刚在序号行行首按过删除键」这件事。删除键摘不掉编号（那是设计如此：退格是删字，
+// 不是改这一行要不要编号），用户按完往往会接着按回车；那时候补一条提示，
+// 告诉他编号怎么切。只记一个布尔：下一次回车时消费掉，别的按键先把它清掉
+let headDeletePending = false
 
 // 退格在行首。这把键只额外认一件事：摘掉小标题行首的 #。
 // 它不摘编号——用户按退格是想删东西，不是想改这一行要不要编号，
@@ -510,6 +533,15 @@ function deleteAt(view, forward) {
     return true
   }
   const mlen = markerLen(line.text)
+  // 序号行（有编号，或者空行——空行也挂着虚拟序号）行首按了删除键：记一笔，
+  // 紧接着按回车时补一条「编号怎么切」的提示
+  if (
+    sel.head === line.from + mlen &&
+    !isHeadingLine(text) &&
+    (numberLen(line.text) > 0 || bodyOf(line.text).trim() === '')
+  ) {
+    headDeletePending = true
+  }
   // 光标落在记号里面：挪到记号后面，绝不删记号本身
   if (sel.head < line.from + mlen) {
     view.dispatch({ selection: EditorSelection.cursor(line.from + mlen) })
@@ -795,6 +827,12 @@ function pasteText(text) {
     ...view.state.replaceSelection(insert),
     annotations: insert.includes('\n') ? pastedFromClipboard.of(true) : undefined,
   })
+  // 智能粘贴把首行整理成 # 行了：报给面板，给这一行挂一条「作为小标题显示」的提示。
+  // 只有首行真的落在行首才算——粘在半句话中间时那个 # 不成记号，这一行也不是标题
+  if (isHeadingLine(insert.split('\n')[0])) {
+    const at = view.state.doc.lineAt(sel.from)
+    if (at.from === sel.from) emit('coach', { type: 'paste', line: at.number - 1 })
+  }
   return true
 }
 
@@ -897,6 +935,10 @@ function handleKeydown(event, view) {
   // 组字本身当普通输入处理（见 handleUpdate），只有「按键→动作」这一层让开
   if (event.isComposing) return false
   if (event.ctrlKey || event.metaKey || event.altKey) return false
+  // 删除键之后没紧接着回车，这笔记录就作废：别的键一来，它就不是「那个动作」了
+  if (event.key !== 'Enter' && event.key !== 'Backspace' && event.key !== 'Delete') {
+    headDeletePending = false
+  }
   if (event.key === 'Home' && !event.shiftKey) {
     const line = view.state.doc.lineAt(view.state.selection.main.head)
     view.dispatch({ selection: EditorSelection.cursor(line.from + markerLen(line.text)) })
@@ -1061,7 +1103,53 @@ function isLineRefused(index) {
 }
 
 // 外面那个「粘贴」按钮走的入口，和原生 Ctrl+V 完全同一个动作
-defineExpose({ focus, setValue, getSelection, setCaret, keyEnter, keyBackspace, isLineRefused, pasteText })
+defineExpose({
+  focus,
+  setValue,
+  getSelection,
+  setCaret,
+  keyEnter,
+  keyBackspace,
+  isLineRefused,
+  pasteText,
+  getCaretRect,
+  getLineRect,
+})
+
+// 光标所在行的行盒位置（视口坐标），外加点正文文字起始的左边线和行号栏左边线。
+// 作业编辑对话框左边那支行指示箭头靠它对齐当前行，并保持在行号栏左侧、不压住行号
+function getCaretRect() {
+  if (!view) return null
+  const coords = view.coordsAtPos(view.state.selection.main.head)
+  if (!coords) return null
+  const contentRect = view.contentDOM.getBoundingClientRect()
+  const paddingLeft = parseFloat(getComputedStyle(view.contentDOM).paddingLeft) || 0
+  const gutterEl = view.scrollDOM.querySelector('.cm-gutters')
+  return {
+    top: coords.top,
+    bottom: coords.bottom,
+    textLeft: contentRect.left + paddingLeft,
+    gutterLeft: gutterEl ? gutterEl.getBoundingClientRect().left : contentRect.left,
+  }
+}
+
+// 第 index 行第一行视觉行的上下沿（视口坐标）。行指示箭头指到某一行时用它：
+// 要提示的那一行不一定是光标行（智能粘贴的 # 行常常在光标上面）
+function getLineRect(index) {
+  if (!view || index < 0 || index >= view.state.doc.lines) return null
+  const line = view.state.doc.line(index + 1)
+  const coords = view.coordsAtPos(line.from)
+  if (!coords) return null
+  const contentRect = view.contentDOM.getBoundingClientRect()
+  const paddingLeft = parseFloat(getComputedStyle(view.contentDOM).paddingLeft) || 0
+  const gutterEl = view.scrollDOM.querySelector('.cm-gutters')
+  return {
+    top: coords.top,
+    bottom: coords.bottom,
+    textLeft: contentRect.left + paddingLeft,
+    gutterLeft: gutterEl ? gutterEl.getBoundingClientRect().left : contentRect.left,
+  }
+}
 
 // ===== 模型值外部更新 =====
 
