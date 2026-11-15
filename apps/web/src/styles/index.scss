@@ -1,16 +1,13 @@
-// 卡片全部绝对定位：x/y/宽/高由求解器算好，组件直接写进 inline style。
-// 位置和尺寸用同一时长、同一条曲线过渡，上下相邻卡片的 11px 间距在整段动画里不变。
+// 卡片全部绝对定位，x/y/宽/高由求解器算好写进 inline style；位置尺寸同一时长同一曲线，间距任何一帧不变
 .grid-masonry {
-  // 一圈留白用 margin 而不是 padding。下边距比上面多一截：「添加作业」
-  // 那块的上外边距让给 margin-top:auto 了，间距挪到这儿
+  // 留白用 margin 不用 padding：下边距多一截，「添加作业」的上外边距让给 margin-top:auto
   margin: 10px 10px 26px;
   padding: 0;
   // 离场卡片、绝对定位的卡片都以本区块为定位父级
   position: relative;
-  // 换列动画里卡片可能短暂越过右边界；clip 只裁横向、不生成滚动容器，
-  // 免得拖动时横向滚动条闪现
+  // 换列时卡片可能越右边界；clip 只裁横向且不生成滚动容器，免得横向滚动条闪现
   overflow-x: clip;
-  // 高度由布局给出；跟着卡片一起过渡，下面的区块不会先跳到位
+  // 高度由布局给出并随卡片过渡，下面的区块不会先跳到位
   transition: height var(--motion-slow) var(--ease-standard);
 }
 
@@ -21,7 +18,7 @@
   width: 100%;
   min-width: 0;
   z-index: 1;
-  // 四者同步：卡片长大的同时下面的卡也在让位，间距始终是 11px
+  // 四者同步让位，间距始终 11px
   transition:
     left var(--motion-slow) var(--ease-standard),
     top var(--motion-slow) var(--ease-standard),
@@ -29,9 +26,8 @@
     height var(--motion-slow) var(--ease-standard);
 }
 
-// 按下时轻轻收一下，松手慢慢回来。卡片是整块可点的，点下去到面板长出来
-// 之间有一段空档，这点回弹就是「点到了」的即时回应；按下去比松手快，
-// 手感才不拖。幅度压到 0.6%，只是让边缘动一下，不晃眼
+// 按下轻收、松手回来：整块可点，点下到面板长出之间有空档，这点回弹就是「点到了」的回应；
+// 按下比松手快才不拖；幅度 0.6%，只让边缘动一下
 .grid-item .v-card,
 .empty-subject-card {
   transition: transform var(--motion-base) var(--ease-standard);
@@ -43,42 +39,33 @@
   transition-duration: var(--motion-fast);
 }
 
-// 全站关闭 Vuetify 的悬停蒙版：卡片、按钮、输入框悬停时都不再点亮。
-// 这颗变量由主题类提供，单改 :root 不够，主题类自己那份也要按下去
+// 全站关闭 Vuetify 悬停蒙版；变量由主题类提供，单改 :root 不够，主题类那份也要按下去
 html,
 html .v-theme--light,
 html .v-theme--dark {
   --v-hover-opacity: 0 !important;
 }
 
-// v-main 默认是块容器，高度纯由内容撑。改成纵向 flex：工具栏照旧占它自己那份，
-// 下面 .board-body 拿剩下的全部高度——底部那排「添加作业」卡片要贴到视口底边，
-// 靠的就是这块多出来的高度（见 .empty-subjects 的 margin-top: auto）。
-// 设置页只有一个子元素，排版一点不变
+// v-main 改纵向 flex：工具栏照旧，.board-body 拿剩余高度——底部「添加作业」贴视口底边靠这个（见 .empty-subjects）
 .v-main {
   display: flex;
   flex-direction: column;
 }
 
-// 工具栏下面那一段。不写 min-height:0 是故意的：那样它才能被内容顶高，
-// 作业卡片写满一屏时页面照常往下滚，而不是把内容挤出去
+// 工具栏下面那一段。故意不写 min-height:0：让内容把它顶高，写满一屏页面照常滚动而不是挤出去
 .board-body {
   flex: 1 1 auto;
   flex-direction: column;
 }
 
-// 首页主容器去内边距：v-container 自带 16px padding，清零后卡片区自己控制留白。
-// 纵向排：里面的作业卡片区在上，底部那排「添加作业」靠 margin-top:auto 顶到最下面
+// 首页主容器去内边距：v-container 自带 16px padding，清零后卡片区自己控制留白；纵向排
 .main-window.v-container {
   padding: 0;
   display: flex;
   flex-direction: column;
 }
 
-// 下方"添加作业"卡片区：间距参数独立，与上方作业展示区互不影响。
-// margin-top: auto 是「贴在页面底部」的全部做法——作业卡片不满一屏时，
-// 这行空白全被它吃掉，卡片落在视口底边；写满一屏（页面开始滚）时空白是 0，
-// 照旧跟在作业卡片后面。上方 .grid-masonry 的下外边距里已经留出那 16px
+// 下方「添加作业」卡片区：margin-top:auto 吃掉上方空白使其贴视口底边；写满一屏时空白为 0，照旧跟在作业卡片后面
 .empty-subjects {
   margin-top: auto;
   border-top: 1px solid rgba(0, 0, 0, 0.12);
@@ -90,20 +77,18 @@ html .v-theme--dark {
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 9px 8px;
   padding: 10px;
-  // 离场的卡片脱离文档流后得有个定位父级，不然会飘到页面左上角
+  // 离场卡片脱离文档流后得有个定位父级，不然会飘到页面左上角
   position: relative;
 }
 
-// 设置页的科目卡：过渡必须留在全局。写进组件的 scoped 样式会多带一个
-// 属性选择器，权重压过 .v-list-enter-from / .v-list-leave-to，进出场就淡不起来了
+// 设置页科目卡：过渡必须留全局；scoped 会多带属性选择器，权重压过进出场类，淡不起来
 .subject-card {
   transition:
     opacity var(--motion-base) var(--ease-standard),
     transform var(--motion-slow) var(--ease-standard);
 }
 
-// 截图那一会儿（见 utils/screenshot.js）：过渡停住，克隆读到的就是静止状态，
-// 不会拍到淡出一半的中间帧
+// 截图那会儿（见 utils/screenshot.js）：过渡停住，克隆读到静止状态
 html.hw-capture-clean {
   pointer-events: none;
 }

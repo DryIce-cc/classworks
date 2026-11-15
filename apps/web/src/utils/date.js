@@ -1,4 +1,4 @@
-// 日期一律用 YYYYMMDD 字符串表示：可直接比较大小、按序排列、拼成存储 key
+// 日期一律用 YYYYMMDD 字符串：可直接比较大小、按序排列、拼成存储 key
 
 export function toDateString(date) {
   const year = date.getFullYear()
@@ -21,15 +21,10 @@ export function shiftDateString(dateString, offset) {
   return toDateString(date)
 }
 
-// 周几的单字，下标就是 Date#getDay() 的返回值（0 = 周日）。
-// 解析日子词（homeworkReserve）和显示日期名都从这里取，别处不再各写一份
+// 周几的单字，下标就是 Date#getDay()（0 = 周日）；解析日子词和显示日期名都从这里取
 export const WEEKDAY_CHARS = ['日', '一', '二', '三', '四', '五', '六']
 
-// 相对日期名（周以周一为首）：
-//   今天
-//   昨天 / 明天
-//   上周三 / 本周五 / 下周三
-//   9月10日（星期四）
+// 相对日期名（周以周一为首）：今天 / 昨天·明天 / 上周三·本周五·下周三 / M月D日
 export function formatDayName(dateString) {
   const target = parseDateString(dateString)
   if (isNaN(target.getTime())) return ''
@@ -38,7 +33,7 @@ export function formatDayName(dateString) {
   const dayMs = 86400000
   const diff = Math.round((target - today) / dayMs)
 
-  // 按周一为周首计算所在周偏移
+  // 按周一为周首算所在周偏移
   const mondayStart = (dt) => {
     const t = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate())
     t.setDate(t.getDate() - ((t.getDay() + 6) % 7))

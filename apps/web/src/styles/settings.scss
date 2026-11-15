@@ -1,14 +1,9 @@
-// Vuetify 全局 sass 配置。vite.config.mjs 里 vuetify({ styles: { configFile } })
-// 会把本文件当作组件样式的入口先加载，所以这里的 @use with 决定了所有 Vuetify 样式。
-//
-// 裁剪思路：Vuetify 默认给每个 utility 家族都生成 xs/sm/md/lg/xxl 五套断点变体，
-// 外加一整套 Material 调色板类，这些全站一个都没用上，却占了产物 CSS 的绝大部分。
-// 这里只保留 src 下真正出现过的类；改动前请先用 grep 确认模板里没有新增对应类名。
+// Vuetify 全局 sass 配置：vite.config.mjs vuetify({ styles: { configFile } }) 把本文件当组件样式入口，
+// @use with 决定所有 Vuetify 样式。只保留 src 下真正出现过的类——Vuetify 默认五档断点变体和
+// Material 调色板全站没用上，却占产物 CSS 绝大部分；改动前先 grep 确认模板没新增对应类名
 @use 'vuetify/settings' with (
   $utilities: (
-    // ---- 用到的家族：关掉断点变体，只留基础类 ----
-    // 模板里全是无断点前缀的类（d-flex / ma-1 / text-body-2 …），
-    // responsive: false 砍掉的 sm/md/lg/xl/xxl 版本没有任何一处会命中
+    // 用到的家族：responsive:false 砍掉断点变体（模板全是无断点前缀类，sm/md/lg/xl/xxl 没有一处会命中）
     'overflow': (responsive: false),
     'overflow-x': (responsive: false),
     'overflow-y': (responsive: false),
@@ -26,20 +21,15 @@
     'margin-right': (responsive: false),
     'margin-bottom': (responsive: false),
     'margin-left': (responsive: false),
-    // text-opacity(text-medium-emphasis) / text-overflow(text-truncate) /
-    // font-weight / cursor / float / justify-content 这些家族默认就不生成断点变体，
-    // 不需要在这里出现，列出反而要小心：map-deep-merge 收到空 map 会把整个家族清空
+    // text-opacity / text-overflow / font-weight 等家族默认就不生成断点变体，不需要列出来——
+    // map-deep-merge 收到空 map 会把整个家族清空
     'text-align': (responsive: false),
     'typography': (responsive: false),
 
-    // ---- 整个家族都不要 ----
-    // padding 系列模板里全靠自有 SCSS；rounded-top 那一族模板里没出现
+    // 整个家族都不要（padding 系列模板全靠自有 SCSS；rounded-top 那族模板里没出现）
     'float': false,
-    // 注意：rounded 这个家族不能关。它是 rounded="pill" / rounded="md" 这类
-    // prop 生成 .rounded-pill / .rounded-md 的地方，关了 prop 就只剩个类名悬着：
-    // 按钮退回 .v-btn 自带的 4px 圆角（hover 那层底色跟着变方角），
-    // 卡片退回 .v-card 的 4px。组件自带的 rounded（布尔那个）走 .v-btn--rounded，
-    // 跟这个 utility 家族是两回事，关这个不影响它
+    // 注意：rounded 家族不能关——rounded="pill"/"md" prop 靠它生成 .rounded-pill/.rounded-md，
+    // 关了按钮退回 .v-btn 自带 4px 圆角（hover 底色跟着变方角）。布尔 rounded prop 走 .v-btn--rounded，与本家族无关
     'float:rtl': false,
     'float:ltr': false,
     'justify-items': false,

@@ -1,0 +1,268 @@
+.hw-title {
+  margin-left: 7px;
+  margin-top: 14px;
+}
+
+/* 对话框正下方那句提示：pointer-events:none，点它照样关面板 */
+.dialog-slogan {
+  position: absolute;
+  top: calc(100% - 6.5px);
+  left: 50%;
+  transform: translateX(-50%);
+
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+
+  font-size: 0.75rem;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  pointer-events: none;
+
+  color: rgba(255, 255, 255, 0.56);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+
+  opacity: 0;
+  transition: opacity var(--motion-slogan-out) var(--ease-accelerate);
+}
+
+.dialog-slogan-on {
+  opacity: 1;
+  transition: opacity var(--motion-slogan-in) var(--ease-standard) var(--motion-slogan-delay);
+}
+
+.dialog-slogan-keys {
+  padding-left: 0.75rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.4);
+  letter-spacing: 0.06em;
+  font-size: 0.7rem;
+}
+
+/* 对话框比屏幕高时卡片自己滚；滚动条藏起来，滚动照旧可用 */
+.hw-card {
+  overflow: visible;
+  /* 小键盘那一列总共占多宽：键位 156 + 间距 16 */
+  --keypad-space: 172px;
+  scrollbar-width: none;
+  transition: opacity var(--motion-base) var(--ease-standard);
+}
+
+/* 自动关闭前最后 3 秒：只降不透明度 */
+.hw-card-closing {
+  opacity: 0.5;
+  transition: opacity 700ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.hw-card::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.hw-panel {
+  margin-top: -26px;
+}
+
+.date-caption {
+  position: relative;
+  display: flex;
+  align-items: center;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  margin-bottom: 2px;
+}
+
+/* 「编辑日期」小注释：绝对定位 + pointer-events:none，叠在正文上面 */
+.date-note {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  height: 35px;
+  user-select: none;
+  pointer-events: none;
+  z-index: 10;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.18s ease,
+    visibility 0.18s ease;
+}
+
+.date-note--on {
+  opacity: 1;
+  visibility: visible;
+}
+
+.date-note__fork {
+  position: absolute;
+  top: 15px;
+  left: 0;
+  width: 100%;
+  height: 20px;
+}
+
+.date-note__stroke {
+  stroke: #666;
+  stroke-width: 1;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.date-note__label {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: 11px;
+  line-height: 1.2;
+  color: #8b8b90;
+  white-space: nowrap;
+}
+
+.hw-area {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  margin-left: -18px;
+}
+
+.hw-area :deep(.hw-field) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* min-width:0：否则推荐面板最后一行的小标题名会把这一栏顶宽 */
+.hw-editor-col {
+  min-width: 0;
+}
+
+:deep(.v-chip) {
+  cursor: pointer;
+  user-select: none;
+}
+
+/* 非今天段落的黄线：盖在对话框最外层 */
+.hwe-other-day-col {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.hwe-other-day-bar {
+  position: absolute;
+  left: 0;
+  width: 2px;
+  background: #ffeb3b;
+}
+
+.hwe-bar-enter-active,
+.hwe-bar-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.hwe-bar-enter-from,
+.hwe-bar-leave-to {
+  opacity: 0;
+}
+
+/* 行指示箭头：浮在卡片之上 */
+.homework-arrow-col {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 208px;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease-standard, ease);
+}
+
+.homework-arrow-zone {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 208px;
+  height: 96px;
+  z-index: 1;
+}
+
+.homework-arrow-off {
+  opacity: 0;
+}
+
+.homework-arrow {
+  position: absolute;
+  inset: 0;
+}
+
+.homework-arrow svg {
+  display: block;
+  overflow: visible;
+}
+
+.homework-arrow-shaft,
+.homework-arrow-head {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 1;
+}
+
+.homework-arrow.play .homework-arrow-shaft {
+  animation: hwArrowDraw 0.3s ease-out forwards;
+}
+
+.homework-arrow.play .homework-arrow-head {
+  animation: hwArrowDraw 0.16s ease-out 0.22s forwards;
+}
+
+@keyframes hwArrowDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.homework-arrow-ribbon {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.6);
+  stroke-width: 20px;
+  stroke-linecap: round;
+}
+
+.homework-arrow-hint {
+  fill: #ffffff;
+  font-size: 12px;
+  font-family: inherit;
+  text-anchor: middle;
+}
+
+/* 预定那条的「预定日期」「未来的每一天」刷黄 */
+.homework-arrow-hint-yellow {
+  fill: #ffeb3b;
+}
+
+.homework-arrow-fade {
+  opacity: 0;
+}
+
+.homework-arrow.play .homework-arrow-fade-top {
+  animation: hwArrowHintFade 0.5s ease 0.2s forwards;
+}
+
+.homework-arrow.play .homework-arrow-fade-bottom {
+  animation: hwArrowHintFade 0.5s ease 0.6s forwards;
+}
+
+@keyframes hwArrowHintFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

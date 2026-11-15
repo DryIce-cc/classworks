@@ -1,15 +1,9 @@
-// 科目配置的读写：存档键、规整、默认清单的兜底都集中在这里，
-// 首页和设置页不必各自再拼一遍「读 → 判失败 → 用默认」。
+// 科目配置的读写：存档键、规整、默认清单兜底集中在这，页面不必各自拼「读 → 判失败 → 用默认」
 import dataProvider from './dataProvider.js'
 import { SUBJECT_CONFIG_KEY } from './storageKeys.js'
 import { cloneDefaultSubjects, normalizeSubjects, toStoredSubjects } from './subjects.js'
 
-// 读配置，并附带一个状态，让设置页能给出和以前一样的提示：
-//   ok       存档就是一份清单
-//   missing  还没存过（首次进入）
-//   invalid  存了，但不是清单（写坏了或旧版本残留）
-//   error    读失败
-// 任何读不到的情况都回默认清单，不抛错
+// 读配置并附带状态：ok=存档即清单；missing=没存过；invalid=存了但不是清单；error=读失败。任何失败都回默认清单
 export async function readSubjects() {
   const response = await dataProvider.loadData(SUBJECT_CONFIG_KEY)
   if (!response.ok) {
@@ -21,13 +15,11 @@ export async function readSubjects() {
   if (!Array.isArray(response.data)) {
     return { subjects: cloneDefaultSubjects(), status: 'invalid', raw: response.data }
   }
-  // 规整顺带补齐附加属性，旧存档里的科目也能用上多份作业和附加科目
+  // 规整顺带补齐附加属性，旧存档也能用上附加科目
   return { subjects: normalizeSubjects(response.data), status: 'ok' }
 }
 
-// 只要清单本身：没存过、读失败都回默认清单（首页首次启动走这条）。
-// 首页翻日期会反复调用；传了 fallback 就回落到 fallback——读失败不该把
-// 已经读到的配置重置成默认清单
+// 只要清单：没存过/读失败都回默认清单；传了 fallback 就回落 fallback——读失败不该把已读到的配置重置成默认
 export async function loadSubjects(fallback) {
   const { subjects, status } = await readSubjects()
   if (status === 'ok') return subjects

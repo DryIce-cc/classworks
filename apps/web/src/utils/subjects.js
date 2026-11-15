@@ -1,7 +1,4 @@
-// 科目清单的默认取值与规整。
-// 附加属性：
-// - extraSubjects：附加科目名称。可以把作业记到本卡片下的附加科目里，
-//   写法就是正文里的一行「# 附加科目名的作业」。
+// 科目清单的默认取值与规整；附加科目（正文里「# 附加科目名的作业」）挂在本卡片下
 const DEFAULT_SUBJECTS = [
   { name: '语文', order: 0 },
   { name: '数学', order: 1 },
@@ -15,8 +12,7 @@ const DEFAULT_SUBJECTS = [
   { name: '其他', order: 9, extraSubjects: ['通知'] },
 ]
 
-// 规整单个科目：补齐附加属性，附加科目名去空白、去空串、去重。
-// 存档里的科目可能来自旧版本配置，字段缺失一律按默认值补上
+// 规整单个科目：附加科目去空白、去空串、去重；字段缺失一律按默认值补（旧版本配置可能缺字段）
 function normalizeSubject(subject, index = 0) {
   const extra = Array.isArray(subject?.extraSubjects) ? subject.extraSubjects : []
   return {
@@ -26,7 +22,7 @@ function normalizeSubject(subject, index = 0) {
   }
 }
 
-// 规整整份科目配置并按 order 排序。返回全新对象，调用方改哪都不会污染这份默认值
+// 规整整份配置并按 order 排序；返回全新对象，不污染默认值
 export function normalizeSubjects(list) {
   if (!Array.isArray(list)) return []
   return list
@@ -34,19 +30,15 @@ export function normalizeSubjects(list) {
     .sort((a, b) => a.order - b.order)
 }
 
-// 一份互不影响的默认科目清单
 export function cloneDefaultSubjects() {
   return normalizeSubjects(DEFAULT_SUBJECTS)
 }
 
-// 会话内递增的 uid：给视图模型当身份标识用。
-// 它只在这次会话里有效，不落盘，刷新页面重新编号
+// 会话内递增的 uid：视图模型的身份标识，不落盘，刷新重新编号
 let uidSeq = 0
 export const nextSubjectUid = () => `subject-${++uidSeq}`
 
-// 存档形状 → 视图模型：补默认字段、补 uid。
-// uid 只在本次会话内用于拖拽身份（v-for 的 key、卡片上的 data-uid），不进存档；
-// 名字在这里去空白并补占位名，免得一份空科目名存档以后每次存都写空
+// 存档 → 视图模型：补 uid（拖拽身份，不进存档）；名字去空白补占位名，免得空科目名反复存空
 export function toViewSubjects(list) {
   return list.map((subject) => ({
     name: String(subject?.name ?? '').trim() || '未命名',
@@ -55,8 +47,7 @@ export function toViewSubjects(list) {
   }))
 }
 
-// 视图模型 → 存档形状：顺序就是数组下标，存盘时按位置重算 order，
-// 少一个会和人手改的 order 打架的字段；uid 是内存里的东西，不能进存档
+// 视图模型 → 存档：order 按数组下标重算（不和人手改的 order 打架），uid 不进存档
 export function toStoredSubjects(list) {
   return list.map((subject, index) => ({
     name: subject.name,

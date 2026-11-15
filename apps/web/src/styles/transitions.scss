@@ -1,7 +1,4 @@
-// ===== 全站动效基准 =====
-// 时长只留三档：fast 给离场和按下，base 给淡入淡出，slow 给位置移动。
-// 曲线也只留三套：标准用于位移，减速用于进入，加速用于离开。
-// 组件里不再写新的毫秒数，要调就调这里。
+// 全站动效基准：时长只留三档（fast 离场/base 淡入淡出/slow 位移）；组件里不再写新毫秒数，要调就调这里
 :root {
   --motion-fast: 120ms;
   --motion-base: 180ms;
@@ -9,8 +6,7 @@
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
-  // 编辑面板专用：展开接近 slow，收起比展开再快一点；
-  // 曲线用常见的缓出/缓入，不再用前段冲得太快的 standard
+  // 编辑面板：展开接近 slow，收起快一点；不用前段冲得太快的 standard
   --motion-dialog-open: 280ms;
   --motion-dialog-close: 200ms;
   --ease-dialog-open: cubic-bezier(0.4, 0, 0.2, 1);
@@ -18,19 +14,15 @@
   --motion-dialog-content-in: 140ms;
   --motion-dialog-content-delay: 140ms;
   --motion-dialog-content-out: 100ms;
-  // 面板落定之后才露头的两样东西（提示语、缩放条）：等面板停稳，再用同一段
-  // 慢悠悠的淡入出现，带一段延迟，否则跟展开动画尾巴挤在一起
+  // 落定后才露头的提示语/缩放条：等面板停稳再淡入，否则跟展开尾巴挤在一起
   --motion-slogan-in: 760ms;
   --motion-slogan-delay: 340ms;
   --motion-slogan-out: 160ms;
 }
 
 // ===== 作业卡片（首页瀑布流）=====
-// 卡片多、字密，动效只回答「刚才那一下发生在哪」：
-// 进入从下方 6px 归位，离开原地淡出。
-// 位置和尺寸不走 TransitionGroup 的 FLIP：left/top/width/height 直接由
-// HomeworkGrid.vue 的 itemStyle 给出，统一过渡（见 styles/index.scss 的 .grid-item）。
-// 位移和尺寸同一时长、同一条曲线，上下相邻卡片的 11px 间距在任何一帧都不变。
+// 进入从下方 6px 归位，离开原地淡出；位置尺寸不走 TransitionGroup FLIP，由 itemStyle 直接给
+// （见 styles/index.scss .grid-item），同一时长同一曲线，11px 间距任何一帧都不变
 
 .grid-enter-active {
   transition:
@@ -60,7 +52,6 @@
 }
 
 // ===== 「添加作业」卡片 / 设置页科目卡 =====
-// 与作业卡片同一套口径：进入淡入、离开原地淡出、换位时平滑让开。
 .v-list-enter-active.v-card {
   transition:
     opacity var(--motion-base) var(--ease-standard),
@@ -88,10 +79,8 @@
 }
 
 // ===== 编辑面板 =====
-// macOS 经典缩放：面板从卡片矩形非等比拉到最终尺寸，收起时缩回卡片。
-// 几何由组件用 WAAPI 驱动（HomeworkEditDialog.vue 的 startOpenMorph /
-// playCloseMorph），这里只控制文字：缩放期间只露底色和描边，
-// 等形状基本到位再淡入，看到的是「卡片展开成面板」，而不是一张放大的截图。
+// 编辑面板：从卡片矩形拉到最终尺寸（WAAPI，见 HomeworkEditDialog.vue）。这里只管文字：
+// 缩放期间只露底色描边，形状到位后再淡入，看到的是「卡片展开成面板」
 @media (prefers-reduced-motion: no-preference) {
   // 背景压暗跟着面板同一条曲线走，别在面板还没长开时就把背景切黑
   .homework-dialog .v-overlay__scrim.fade-transition-enter-active {
@@ -113,14 +102,12 @@
   }
 }
 
-// 关闭后遮罩还要淡出 360ms，但不能再挡着下面的卡片——否则这半秒内点不开别的。
-// 浮层一退出 active 就让开点击；重新打开时 active 类回来，点击范围自然恢复
+// 关闭后遮罩还要淡出 360ms，但不能挡着下面的卡片；浮层一退出 active 就让开点击
 .homework-dialog:not(.v-overlay--active) .v-overlay__scrim {
   pointer-events: none;
 }
 
-// 关闭末尾整块内容用 visibility 藏起来时，.vis-fade 自己的 visibility 过渡
-// 会让小键盘上那两个键（P / 第）多留一瞬。关闭期间直接关掉这段过渡
+// 关闭期间 .vis-fade 的 visibility 过渡会让小键盘 P / 第 多留一瞬，直接关掉
 .homework-dialog-content.hw-dialog-closing .vis-fade {
   transition: none !important;
 }
@@ -143,18 +130,14 @@
   }
 }
 
-// 按钮状态变化动画
 .v-btn {
   min-height: 40px; // 确保触摸目标足够大
   min-width: 40px;
 }
 
-// 通用淡入淡出：凡是「硬切」的显示/隐藏都用它，模板里写 <Transition name="fade">。
-// 入场 180ms 减速、出场 120ms 加速：进场柔和、离场利落，短到几乎察觉不到过程，
-// 只把「啪」的一下抹平。
-// 这几条必须放在文件最后：上面 .v-btn、.v-card、.empty-subject-card 各自都带一条
-// transition，权重跟这里一样，靠写在后面才盖得住它们（作业编辑里那两个留空的
-// 键位就是 .v-btn.vis-fade，被 .v-btn 那条盖掉就等于没淡）
+// 通用淡入淡出：凡「硬切」的显隐都用它（模板 <Transition name="fade">）；入场减速离场加速。
+// 必须放文件最后：上面 .v-btn/.v-card/.empty-subject-card 各带一条 transition，权重相同，
+// 靠写在后面盖住它们（.v-btn.vis-fade 被 .v-btn 盖掉就等于没淡）
 .fade-enter-active {
   transition: opacity var(--motion-base) var(--ease-standard);
 }
@@ -168,10 +151,8 @@
   opacity: 0;
 }
 
-// 用 visibility 切换显示/隐藏的那几处（元素不能真拿掉：位置或者高度得留着，
-// 拿掉的话旁边的东西当场跳一下）。平时挂 .vis-fade，要藏的时候加 .vis-fade-off。
-// visibility 自己不插值，但 CSS 里它在两端之间一律当 visible，所以淡出这一整段
-// 都还看得见，走完才真的藏起来——看着是淡出，位置和高度一点不动。
+// visibility 切换显隐（元素不能真拿掉，旁边的东西会当场跳）；visibility 不插值，但 CSS 两端之间一律当 visible，
+// 淡出整段都看得见，走完才真藏——位置和高度一点不动
 .vis-fade {
   transition:
     opacity var(--motion-base) var(--ease-standard),

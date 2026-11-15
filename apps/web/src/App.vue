@@ -14,19 +14,11 @@ import { onBeforeUnmount, onMounted } from 'vue'
 
 // 深色主题只在 plugins/vuetify.js 里定（defaultTheme: 'dark'），这里不再重复强制
 
-// 全站禁用右键菜单，只留文本编辑框那一处。
-//
-// 为什么：触屏上长按弹出来的那一套（复制／粘贴／添加到主屏幕）占半屏，
-// 而且松手的时候很容易把长按的那个按钮顺手触发一下——用户想长按一个按钮，
-// 结果先糊了半屏菜单，一通乱点之后东西已经改了。想用右键菜单的地方只有正文，
-// 那里留着（复制粘贴还要用）。
-//
-// 用 capture 阶段挂在 document 上：浮层、按钮挡在前面也照样掐得住，
-// 而且不用给每个组件各绑一遍
+// 全站禁用右键菜单，只留文本编辑框那一处（触屏长按弹出来的那套占半屏、还容易误触）；
+// capture 阶段挂 document 上，浮层挡在前面也照样掐得住
 function onContextMenu(event) {
-  const target = event.target
-  // 输入框、以及 contenteditable 的区域（用户自己可能加）：留着
-  if (target?.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])')) return
+  // contenteditable 区域留着（用户自己可能加）
+  if (event.target?.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])')) return
   event.preventDefault()
 }
 

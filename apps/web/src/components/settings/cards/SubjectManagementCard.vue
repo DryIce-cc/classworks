@@ -4,7 +4,6 @@
       <v-icon class="mr-2" icon="mdi-book-multiple" />
       <span class="text-h6">科目</span>
       <v-spacer />
-      <!-- 有没存过的改动。淡入淡出走通用那套（styles/transitions.scss 的 .fade-*） -->
       <Transition name="fade">
         <v-chip v-if="hasChanges" class="mr-2" color="warning" size="small" variant="elevated">
           有未保存的更改
@@ -21,9 +20,7 @@
       </v-btn>
     </div>
 
-    <!-- 跟着指针走的那个小片。它不能是网格里的那张卡片：留在网格里的话，
-         TransitionGroup 让位时会把它的 transform 抢过去改写，
-         两边抢同一行样式，卡片就在指针底下乱跳 -->
+    <!-- 小片不能是网格里那张卡：TransitionGroup 让位会改写它的 transform，两边抢同一行样式，卡片乱跳 -->
     <div
       v-if="draggingUid"
       ref="ghost"
@@ -34,9 +31,7 @@
       <span class="text-truncate">{{ draggingName }}</span>
     </div>
 
-    <!-- 卡片观感照抄首页的「点击添加作业」卡片：同样 border + rounded md + 同样的留白，
-         只是不带上浮那套（卡片挪来挪去的，上浮只会看着像没对齐）。
-         容器要 position: relative，离场的卡片绝对定位后才不会飘到页面左上角 -->
+    <!-- 观感照抄首页「点击添加作业」卡片，不带上浮；容器 position: relative 供离场卡片绝对定位 -->
     <TransitionGroup
       name="v-list"
       move-class="v-list-move"
@@ -154,9 +149,9 @@ import {
   toViewSubjects,
 } from '@/utils/subjects.js'
 
-// 按下到挪动超过这个距离才算拖动，否则当作普通点击（手抖一下不该把卡片拖走）
+// 按下到挪动超过这个距离才算拖动，否则当作普通点击
 const DRAG_THRESHOLD = 4
-// 卡片上能点的地方不从这儿起拖，否则点一下就变成拖卡片，这些控件全点不动了
+// 卡片上能点的地方不从这儿起拖，否则点一下就变成拖卡片
 const INTERACTIVE = 'input, textarea, button, .v-btn, .v-switch, .v-chip, .v-overlay'
 
 export default {
@@ -165,11 +160,8 @@ export default {
   data() {
     return {
       subjects: [],
-      // 正在给哪个科目录入附加科目名，键是 uid
       extraDrafts: {},
-      // 改名开始前的原值：改到一半清空了又失焦，退回它，不落一个空科目名
       renameFrom: '',
-      // 正在拖的科目 uid，以及跟着指针走的那个小片的尺寸（起拖时量一次）
       draggingUid: null,
       ghostWidth: 0,
       ghostHeight: 0,
@@ -177,17 +169,14 @@ export default {
       newSubjectName: '',
       resetDialog: false,
       loading: false,
-      // 读到配置之前不算改动
+      // 未读到配置之前不算改动
       loaded: false,
-      // 上一次落盘（或刚读出来）的内容，序列化后比一下就知道有没有未保存的更改。
-      // 必须放在 data 里：hasChanges 是 computed，放非响应式的地方存盘后没人叫它重算，
-      // 「有未保存的更改」会一直挂着不消
+      // savedSnapshot：上次落盘内容，用来比较有没有未保存更改
       savedSnapshot: '',
     }
   },
 
   computed: {
-    // 跟着指针走的小片上写什么
     draggingName() {
       return this.subjects.find((s) => s.uid === this.draggingUid)?.name || ''
     },
@@ -197,8 +186,7 @@ export default {
   },
 
   created() {
-    // 拖拽过程的状态放非响应式里：pointermove 每帧都读要避开 Vue 的依赖收集开销，
-    // 真正需要触发重渲染的只有 draggingUid 一个
+    // pointermove 每帧都读，放非响应式里避开依赖收集；只有 draggingUid 触发渲染
     this._drag = null
     this.loadConfig()
   },
@@ -208,16 +196,13 @@ export default {
   },
 
   methods: {
-    // ------------------------------------------------------------------ 读配置
-
     async loadConfig() {
       const { subjects, status, raw } = await readSubjects()
       if (status === 'invalid') {
-        // 存档里存的不是清单，多半是写坏了或旧版本的残留，当没有存档处理
         console.warn('科目存档格式不对，改用默认配置:', raw)
         this.$message.warning('科目存档格式不对', '已改用默认配置')
       } else if (status !== 'ok') {
-        // 没存过（首次进来）和读失败都按默认清单走
+        // 没存过/读失败都按默认走
       }
       this.subjects = toViewSubjects(subjects)
       this.extraDrafts = {}
@@ -226,15 +211,11 @@ export default {
       this.loaded = true
     },
 
-    // ------------------------------------------------------------------ 保存
-
-    // 落盘只认序列化后的字符串。uid 和 order 是内存里的东西，不能进存档
+    // 落盘只认序列化后的字符串；uid 和 order 是内存里的东西，不能进存档
     serialize() {
       return JSON.stringify(toStoredSubjects(this.subjects))
     },
-
     async saveConfig() {
-      // 先把改到一半的名字收一收：空名一旦存进去，这份配置以后每次存都会写空
       for (const subject of this.subjects) this.finishRename(subject)
       const payload = this.serialize()
       if (payload === this.savedSnapshot) return
@@ -251,8 +232,6 @@ export default {
         this.loading = false
       }
     },
-
-    // ------------------------------------------------------------------ 增删改
 
     openAddDialog() {
       this.newSubjectName = ''
@@ -293,7 +272,7 @@ export default {
       this.renameFrom = ''
     },
 
-    // 附加科目名去空白、挡重；空名和重复名直接忽略，不给提示吵人
+    // 附加科目名去空白、挡重；空名和重复名直接忽略
     addExtraSubject(subject) {
       const name = (this.extraDrafts[subject.uid] || '').trim()
       if (!name || subject.extraSubjects.includes(name)) {
@@ -308,17 +287,14 @@ export default {
       subject.extraSubjects = subject.extraSubjects.filter((n) => n !== name)
     },
 
-    // ------------------------------------------------------------------ 拖拽排序
-
-    // 整张卡片都能起拖（卡片留白处更好按），只有能点的控件除外
+    // 整张卡片都能起拖，只有能点的控件除外
     startDrag(event, subject) {
-      // 只认主键/左键，其余交给浏览器（比如右键菜单）
       if (event.button !== 0) return
       if (event.target.closest?.(INTERACTIVE)) return
       const card = event.currentTarget
       this._drag = {
         uid: subject.uid,
-        // 网格元素本身不会被换掉，起拖时存住，后面量位置一直用它
+        // 网格元素不会被换掉，起拖时存住，后面一直用它量位置
         grid: card.parentElement,
         card,
         pointerId: event.pointerId,
@@ -326,29 +302,24 @@ export default {
         startY: event.clientY,
         pointerX: event.clientX,
         pointerY: event.clientY,
-        // 按住的位置相对卡片左上角的偏移：小片跟着手指走，不是跳到手指底下
+        // 按住位置相对卡片左上角的偏移：小片跟着手指走，不是跳到手指底下
         grabX: 0,
         grabY: 0,
         moved: false,
       }
-      // 监听一律挂 window，绝不用 setPointerCapture。
-      // 一旦发生位置交换，TransitionGroup 会用 insertBefore 把这张卡片挪到新格子，
-      // 对浏览器来说等于「移除后重新插入」，指针捕获当场释放——挂在卡片上的
-      // pointermove/pointerup 就再也收不到了，拖到这一步必崩。挂 window 没这个问题
+      // 挂 window：TransitionGroup 换位等于「移除后重新插入」，卡片上的指针捕获会当场释放
       window.addEventListener('pointermove', this.onDragMove)
       window.addEventListener('pointerup', this.onDragEnd)
       window.addEventListener('pointercancel', this.onDragCancel)
-      // 兜底：窗口失焦（切到别的程序、点到 devtools）时指针事件收不到，
-      // 没有这句就会留一张看不见的卡片和一块不动的碎片在页面上
+      // 兜底：窗口失焦（切程序、devtools）时指针事件收不到，否则会留一张看不见的卡片和碎片
       window.addEventListener('blur', this.onDragCancel)
-      // 挡掉默认动作（选中文字、后续的鼠标事件），否则拖一路选一路
+      // 挡掉默认动作（选中文字等），否则拖一路选一路
       event.preventDefault()
     },
 
     onDragMove(event) {
       const drag = this._drag
       if (!drag || event.pointerId !== drag.pointerId) return
-      // 没过阈值就还只是按着，别急着把卡片抬起来
       if (!drag.moved) {
         if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_THRESHOLD) {
           return
@@ -357,7 +328,6 @@ export default {
         drag.grabX = event.clientX - box.left
         drag.grabY = event.clientY - box.top
         drag.moved = true
-        // 小片跟卡片一样大，摆出来才知道拖的是哪一张
         this.ghostWidth = box.width
         this.ghostHeight = box.height
         this.draggingUid = drag.uid
@@ -371,7 +341,7 @@ export default {
       this.reorderByPointer(event.clientX, event.clientY)
     },
 
-    // 小片贴着指针。直接改 style，不走响应式：一帧一次的重渲染不值当
+    // 小片贴着指针；直接改 style 不走响应式：一帧一次的重渲染不值当
     placeGhost() {
       const el = this.$refs.ghost
       const drag = this._drag
@@ -389,8 +359,6 @@ export default {
     onDragCancel() {
       this.cancelDrag()
     },
-
-    // 松手：撤掉高亮、把 window 上的监听摘掉
     cancelDrag() {
       const drag = this._drag
       this._drag = null
@@ -401,11 +369,9 @@ export default {
       window.removeEventListener('blur', this.onDragCancel)
     },
 
-    // 指针落在哪张卡片上，就把被拖的插到它前面还是后面。返回有没有真的换位置
     reorderByPointer(x, y) {
       const drag = this._drag
-      // 下标一律现算，不留副本。DOM 上的 data-index 要等渲染完才跟得上数组，
-      // 一次拖拽里读到的就会是上一次的位置，越换越乱
+      // 下标一律现算：DOM 的 data-index 要等渲染完才跟得上数组，拖拽中读到的是上一次的位置
       const from = this.subjects.findIndex((s) => s.uid === drag.uid)
       if (from < 0) return false
       const target = this.hitTest(x, y, drag, from)
@@ -415,14 +381,11 @@ export default {
       this.subjects = moved
       return true
     },
-
-    // 命中测试：量出网格里每张卡片的布局位置，交给 cardDrag 的纯几何函数算插入下标
     hitTest(x, y, drag, from) {
       const grid = drag.grid
       if (!grid) return null
       const origin = grid.getBoundingClientRect()
-      // 网格内的坐标：offsetLeft/offsetTop 就是相对网格的，省得每张都跟视口换算。
-      // 被拖的那张也算进来：它是 visibility: hidden，格子还占着，几何上它是个真格子
+      // 被拖那张 visibility: hidden，格子还占着，几何上也是个真格子
       const cells = [...grid.querySelectorAll('.subject-card')].map((el) => ({
         uid: el.dataset.uid,
         left: el.offsetLeft,
@@ -438,31 +401,25 @@ export default {
         from,
       )
     },
-
-    // 离场卡片钉在原位（实现见 utils/domHold，与首页共用同一份）
     holdLeavingBox,
   },
 }
 </script>
 
 <style scoped>
-/* 照抄首页「点击添加作业」卡片（styles/index.scss 的 .empty-subject-card）：
-   同样 border + rounded md、同样留白。
-   过渡在全局（styles/index.scss 的 .subject-card）：scoped 规则会多带一个
-   属性选择器，压过 TransitionGroup 的进出场规则 */
+/* 同首页「添加作业」卡片（styles/index.scss .empty-subject-card）；过渡在全局：scoped 会多带属性选择器，压过 TransitionGroup 进出场规则 */
 .subject-card {
   cursor: grab;
-  /* 手指一动就被当成滚页面的话，pointermove 会断，触摸根本拖不起来 */
+  /* 手指一动就被当成滚页面的话 pointermove 会断，触摸拖不起来 */
   touch-action: none;
 }
 
-/* 拖起来的那张留在网格里占着坑（visibility 不占布局，位置不会塌），
-   跟着指针走的是外面那个小片。这张就只等着被 TransitionGroup 挪到新格子 */
+/* 拖起的那张留在网格里占坑（visibility 不塌位），小片跟着指针走 */
 .subject-card-hidden {
   visibility: hidden;
 }
 
-/* 跟着指针走的小片。定位和尺寸在样式里定死，位置由 placeGhost 写 transform */
+/* 跟着指针走的小片；定位尺寸定死，位置由 placeGhost 写 transform */
 .subject-ghost {
   position: fixed;
   top: 0;
@@ -485,14 +442,12 @@ export default {
 .subject-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  /* 不设 align-items: start，用默认的 stretch：一行里的卡片一律拉到行高（行高取最高的那个），
-     免得科目长短、附加科目多少不同时，一行卡片底边参差不齐 */
+  /* 默认 stretch：一行卡片拉到行高（行高取最高），免得长短不一底边参差 */
   gap: 9px 8px;
   margin-top: 12px;
   position: relative;
 }
 
-/* 标题行：拖动标记 + 科目名 + 删除。留白跟 v-card-title 一样 */
 .subject-card-title {
   display: flex;
   align-items: center;
@@ -500,7 +455,6 @@ export default {
   padding: 12px 6px 0 16px;
 }
 
-/* 只是个提示，拖哪儿都行，所以不额外限制它的大小 */
 .drag-glyph {
   flex: 0 0 auto;
 }
@@ -511,12 +465,11 @@ export default {
   margin-top: -6px;
 }
 
-/* 科目名跟参考卡片的标题同一档字号（text-subtitle-1） */
 .subject-name :deep(.v-field__input) {
   font-size: 1rem;
 }
 
-/* 正文行：留白跟 v-card-text 一样。这几个控件自己定了字号，靠 :deep 压成小号 */
+/* 这几个控件自己定了字号，靠 :deep 压成小号 */
 .subject-card-body {
   padding: 0 16px 16px;
 }

@@ -1,0 +1,234 @@
+.cursor-pointer {
+  cursor: pointer;
+}
+
+/* 卡片不满一屏时「添加作业」贴底：.grid-masonry 占位，这里 flex 撑高 */
+.grid-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+}
+
+/* 首屏没算好之前整块不露面 */
+.grid-body-pending {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.grid-initial .grid-item {
+  transition: none !important;
+}
+
+.grid-initial {
+  transition: none !important;
+}
+
+/* 拖窗口/缩放期间只砍宽度和横向位移 */
+.grid-resizing .grid-item {
+  transition:
+    top var(--motion-slow) var(--ease-standard),
+    height var(--motion-slow) var(--ease-standard);
+}
+
+/* 小幅内容变化直接跟手（见 itemStyle） */
+.grid-item.grid-item-snap-w {
+  transition:
+    left var(--motion-slow) var(--ease-standard),
+    top var(--motion-slow) var(--ease-standard),
+    height var(--motion-slow) var(--ease-standard);
+}
+
+/* 宽度过渡中正文仍按最终宽度排版，不随中间宽度来回折行 */
+.hw-card-title,
+.hw-card-text {
+  width: var(--hw-target-w, 100%);
+}
+
+.hw-card {
+  --hw-gap: 6px;
+  /* 跨列卡上方的洞摊到的额外高度都落在卡片底部内边距 */
+  padding-bottom: var(--hw-stretch, 0px);
+  cursor: pointer;
+  /* 放开 v-card 默认的 overflow:hidden，否则贴在左边框上的黄线被裁掉 */
+  overflow: visible;
+}
+
+/* 科目名和首行小标题排同一行自然换行。v-card-title 自带的 nowrap/ellipsis 一并覆盖 */
+.hw-card-title {
+  position: relative;
+  padding: 8px 0 6px 12px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.hw-card-subject {
+  overflow-wrap: anywhere;
+}
+
+.hw-card-text {
+  padding: var(--hw-gap) 12px 8px;
+}
+
+/* 这里的默认灰不挂 opacity：外层 opacity 会把用户写的颜色代码一起淡掉 */
+.segment-label {
+  --hw-label-gray: #6b6b6b;
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 0.8em;
+  line-height: 1.5;
+  margin-bottom: 3px;
+}
+
+.label-date,
+.label-de {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: #ffeb3b;
+}
+
+.label-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--hw-label-gray);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* 标题行改成行内排布才能跟在科目名后面自然折行 */
+.hw-card-title .hw-card-heading {
+  display: inline;
+  vertical-align: 1px;
+  margin-left: 0.5em;
+  margin-bottom: 0;
+}
+
+.v-theme--dark .segment-label {
+  --hw-label-gray: #bdbdbd;
+}
+
+.hw-divider {
+  height: calc(var(--hw-gap) * 4);
+  max-height: none;
+  border-width: 0;
+  position: relative;
+  /* 接管 Vuetify 自带的 opacity，否则黄线 ::before 一起压成淡黄 */
+  opacity: 1;
+}
+
+.hw-divider::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: #fff;
+  opacity: 0.35;
+}
+
+.hw-divider--with-heading {
+  margin-top: 0;
+  max-height: none;
+  height: calc(var(--hw-gap) * 2);
+}
+
+.hw-divider--with-heading + .hw-block .segment-label {
+  line-height: calc(1.875em - 6px);
+  margin-bottom: var(--hw-gap);
+}
+
+/* 非今天的段落：段左贯穿黄线（两格粗，一格压 v-card 边框） */
+.hw-block {
+  position: relative;
+}
+
+.hw-block::before {
+  content: '';
+  position: absolute;
+  left: -13px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #ffeb3b;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.hw-block--other::before {
+  opacity: 1;
+}
+
+.hw-divider::before {
+  content: '';
+  position: absolute;
+  left: -13px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #ffeb3b;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.hw-divider--other::before {
+  opacity: 1;
+}
+
+/* 跨天（新的一天归属）的分割线不划黄 */
+.hw-divider--other::after {
+  opacity: 0;
+}
+
+/* 首段小标题并到科目名行时，科目名也划进黄线范围 */
+.hw-card-title::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 8px;
+  bottom: -6px;
+  width: 2px;
+  background: #ffeb3b;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.hw-card-title--other::after {
+  opacity: 1;
+}
+
+.hw-paragraph {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hw-gap);
+}
+
+.hw-line {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+  padding: 0;
+  margin: 0;
+}
+
+/* 悬挂缩进只给有序号的行 */
+.hw-line-num {
+  --hw-num-gap: 0.3em;
+  padding-left: calc(var(--hw-line-num-col, 0) + var(--hw-num-gap));
+  text-indent: calc(-1 * (var(--hw-line-num-col, 0) + var(--hw-num-gap)));
+}
+
+/* 编号占一格右对齐，贴着正文那一侧排。nowrap 是保命的：折行会让整行高度翻倍 */
+.hw-num {
+  display: inline-block;
+  width: var(--hw-line-num-col, 0);
+  margin-right: var(--hw-num-gap, 0);
+  white-space: nowrap;
+  color: #808080;
+  text-indent: 0;
+  text-align: right;
+}

@@ -1,23 +1,19 @@
-// 设置项存 localStorage；改动通过事件广播给各页面
-// 科目清单不在这里，默认值与规整都在 utils/subjects.js
+// 设置存 localStorage；改动通过事件广播给各页面。科目清单不在这里，见 utils/subjects.js
 
 const SETTINGS_STORAGE_KEY = 'Classworks_settings'
 const SETTINGS_CHANGED_EVENT = 'classworks:settings:changed'
 
-// 字体字号的可调范围。页面上的 +/- 按钮（pages/index.vue 的 zoom）和这里的校验
-// 必须同一套数，按钮允许的值被这里静默丢弃、一刷新又弹回去
+// 字号可调范围。页面 +/- 按钮和这里的校验必须同一套数，否则按钮允许的值会被静默丢弃
 export const FONT_SIZE_MIN = 16
 export const FONT_SIZE_MAX = 24
 
-// 所有配置项的定义
 const settingsDefinitions = {
-  // 字体设置（唯一保留的可配置项）
   'font.size': {
     type: 'number',
     default: 18,
     validate: (value) => value >= FONT_SIZE_MIN && value <= FONT_SIZE_MAX,
   },
-  // 编辑对话框整体缩放（百分比）。只往小缩：放大不如调字体设置来得正经
+  // 编辑对话框整体缩放（百分比，只往小缩）
   'editor.zoom': {
     type: 'number',
     default: 100,

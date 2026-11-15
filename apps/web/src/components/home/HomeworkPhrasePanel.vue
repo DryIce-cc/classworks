@@ -6,9 +6,7 @@
       class="phrase-row"
       :class="{ 'phrase-row-affix': row.prefix || row.suffix }"
     >
-      <!-- 「作为」「的作业」是固定文字，不是按钮。面板换层时这两个会时有时无，
-           直接跟着 v-show 的 display 切换出现／消失，不做淡入淡出：
-           它们是常驻的小标签，每换一层就淡一下反而晃眼 -->
+      <!-- 「作为」「的作业」是固定文字，不是按钮，换层时直接跟着 v-show 出现/消失 -->
       <span v-show="row.prefix" class="phrase-affix phrase-affix-prefix">{{ row.prefix }}</span>
       <div class="phrase-chips">
         <div v-for="(group, gi) in row.groups" :key="gi" class="phrase-group">
@@ -33,13 +31,11 @@
 <script>
 import { chipLabel } from '@/utils/homeworkPanel'
 
-// 推荐面板：词表怎么分层、每层给哪几行，全在父级的 panel computed 里算好；
-// 这里只负责把 rows 摆出来，点下去也只是把 chip 和它所在的行交回父级。
-// chipLabel / chipVariant / isChipLit 都只依赖入参，不碰别的状态
+// 推荐面板：词表分层全在父级的 panel computed（见 utils/homeworkPanel），这里只负责摆和报
 export default {
   name: 'HomeworkPhrasePanel',
   props: {
-    // 四行词，直接接父级的 panel computed（见 utils/homeworkPanel 的 panelRows）
+    // 四行词，直接接父级 panel computed
     rows: {
       type: Array,
       default: () => [],
@@ -48,8 +44,7 @@ export default {
   emits: ['tap'],
   methods: {
     chipLabel,
-    // 该亮的按钮垫一层，当选中。不是强调色——拿主题的文字色垫一层，深浅色都跟得住。
-    // 光靠 variant="flat" 不够：浅色主题下那层底色几乎看不出来
+    // 该亮的按钮垫一层主题文字色当选中（flat 够用，深浅色都跟得住）
     chipVariant(row, chip) {
       if (this.isChipLit(row, chip)) return 'flat'
       return row.reserve ? 'outlined' : 'text'

@@ -1,37 +1,26 @@
-// 作业区截图：把 DOM 原样交给浏览器再排一次版，拍成 PNG。
-//
-// 原理（modern-screenshot）：克隆目标节点 → 把每层元素算好的样式写成内联样式 →
-// 连同样式塞进一个 <svg><foreignObject> → 浏览器把这段渲染成图片 → 画进 canvas。
-// 排版还是浏览器自己算的，所以和屏幕上看到的是同一套结果。可能对不上的只有
-// 克隆时拿不到的东西：外部字体/图片（本页没有）、伪元素（库会单独补一份）、
-// 视口单位（只出现在工具栏，不在截图范围内）。:hover 这类瞬时状态得自己躲：
-// 克隆抓的是「此刻算好的样式」，鼠标正指着的那张卡会带着悬停一起进图，
-// 所以拍之前先给 html 挂一个类把悬停和过渡都停掉（见 styles/index.scss 的
-// .hw-capture-clean），拍完立刻撤掉。
-//
-// 选它而不是 html-to-image 的原因：后者克隆样式时会把字号减 0.1px，行高跟着变，
-// 卡片高度和每一行的位置会漂一两像素；实测这套 DOM 用它能做到逐像素一致，
-// 代价是懒加载的那块脚本大约 10KB（gzip），只在第一次截图时下载。
-//
-// 写剪贴板必须赶在用户手势的有效期内完成，所以渲染这条路要尽量短：
-// 不嵌入字体（本页没有网络字体），也不抓外部资源。
+// 作业区截图：DOM 原样交给浏览器重排，拍成 PNG。原理（modern-screenshot）：克隆节点 →
+// 算好的样式写成内联 → 塞进 <svg><foreignObject> → 浏览器渲染成图片 → 画进 canvas。
+// 可能对不上的只有克隆抓不到的东西（外部字体/图片本页没有；伪元素库会补；视口单位只在工具栏不在截图范围）。
+// :hover 这类瞬时状态得自己躲——克隆抓的是「此刻算好的样式」，鼠标底下那张卡会带着悬停进图，
+// 拍之前给 html 挂 .hw-capture-clean 停掉悬停和过渡（见 styles/index.scss），拍完撤掉。
+// 选它而不是 html-to-image：后者克隆样式会把字号减 0.1px 致卡片高度/行位漂一两像素；
+// 代价是懒加载脚本约 10KB gzip，只在第一次截图时下载。
+// 写剪贴板必须趁用户手势有效期，渲染链路要尽量短：不嵌入字体，不抓外部资源。
 
-// 页面底色：卡片本身不画底色，截图得自己铺一层，不然 PNG 是透明的
+// 页面底色：卡片本身不画底色，截图得自己铺一层
 const FALLBACK_BACKGROUND = '#121212'
 
 function pageBackground() {
   const app = document.querySelector('.v-application')
   const color = app ? getComputedStyle(app).backgroundColor : ''
-  // 拿不到或者拿到透明色时用兜底色（主题换过也不至于给一张透明底图）
+  // 拿不到或透明色时用兜底色（主题换过也不至于给一张透明底图）
   if (!color || color === 'rgba(0, 0, 0, 0)' || color === 'transparent') {
     return FALLBACK_BACKGROUND
   }
   return color
 }
 
-// 把元素渲染成 PNG blob。
-// 元素自己的外边距也在屏幕上占着版面（卡片区四周的留白），但它在盒子之外、
-// 截图库不会带上；这里按实际外边距补一圈页面底色，看着才和页面上一样。
+// 把元素渲染成 PNG blob。元素自己的 margin 在屏幕上占着版面但截图库不会带上，按实际 margin 补一圈底色
 export async function captureElement(element) {
   if (!element) throw new Error('没有找到要截图的内容')
 
@@ -47,31 +36,29 @@ export async function captureElement(element) {
     left: parseFloat(style.marginLeft) || 0,
   }
   const backgroundColor = pageBackground()
-  // 按屏幕像素密度出图，贴到聊天软件里不糊；2 倍封顶，免得整页长图大到 canvas 存不下
+  // 按屏幕像素密度出图；2 倍封顶，免得长图大到 canvas 存不下
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
 
-  // 拍之前把鼠标底下的悬停收干净：pointer-events:none 让 :hover 立刻失效，
-  // 过渡同时停住，克隆读到的就是静止状态，不会拍到淡出一半的中间帧
+  // pointer-events:none 让 :hover 立刻失效、过渡停住，克隆读到静止状态
   const root = document.documentElement
   root.classList.add('hw-capture-clean')
-  // 逼一次样式计算，确保类生效之后再克隆
+  // 逼一次样式计算，确保类生效后再克隆
   void element.offsetHeight
   let rendered
   try {
     rendered = await domToCanvas(element, {
       backgroundColor,
-      // 本页没有网络字体：跳过字体嵌入，省掉一轮样式表抓取
+      // 本页没有网络字体：跳过字体嵌入
       font: false,
       scale: pixelRatio,
-      // 长图兜底：超过这个边长就整体缩小。不设的话 canvas 建不出来，
-      // 会得到一张空白图（2 倍图下 8000 CSS px 高以内都还是原尺寸）
+      // 长图兜底：超过这个边长就整体缩小，不设 canvas 建不出来会得到空白图
       maximumCanvasSize: 16000,
     })
   } finally {
     root.classList.remove('hw-capture-clean')
   }
 
-  // 出图倍率按实际像素算（长图超过 canvas 上限时库会自动缩小）
+  // 出图倍率按实际像素算（长图超上限时库会自动缩小）
   const cssWidth = element.getBoundingClientRect().width || element.clientWidth
   const scale = cssWidth ? rendered.width / cssWidth : pixelRatio
   const canvas = document.createElement('canvas')
@@ -91,9 +78,8 @@ export async function captureElement(element) {
   })
 }
 
-// 给「日期 + 科目 + 作业全文」算一个稳定的哈希，供「已截图」标记判等。
-// 用 FNV-1a（64 位 BigInt）：同步、不需要 Secure Context，碰撞概率对判断
-// “内容是否变过”足够低。返回 16 位十六进制字符串
+// 给「日期 + 科目 + 作业全文」算稳定哈希，供「已截图」标记判等；
+// FNV-1a 64 位 BigInt：同步、不需要 Secure Context，碰撞概率足够低
 function fnv1a64(str) {
   let hash = 0xcbf29ce484222325n
   const prime = 0x100000001b3n
@@ -104,7 +90,7 @@ function fnv1a64(str) {
   return hash.toString(16).padStart(16, '0')
 }
 
-// 展示板当前可见内容的规范串再哈希。items 是 sortedItems（与截图取景一致）
+// 展示板当前可见内容的规范串再哈希；items 是 sortedItems（与截图取景一致）
 export function hashBoard(items, dateString) {
   const parts = [dateString]
   for (const item of items) {

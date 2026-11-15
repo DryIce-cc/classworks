@@ -1,10 +1,8 @@
-// 数据层：所有数据都存在本地 IndexedDB，无云端/同步逻辑。
-// 返回值统一是信封：成功 { ok: true, data }，失败 { ok: false, error: { code, message } }，
-// 调用方只判 ok，不必再猜这次成功返回的是数据本身、true 还是一份列表。
+// 数据层：全本地 IndexedDB，无云端/同步。返回值统一信封：{ ok: true, data } / { ok: false, error: { code, message } }
 import { openDB } from 'idb'
 
 const DB_NAME = 'ClassworksDB'
-// 版本号只增不改：老用户库里已无人使用的 store 不要在这里动，升版本会触发迁移
+// 版本号只增不改：老用户库里已无人使用的 store 不要动，升版本会触发迁移
 const DB_VERSION = 3
 
 const initDB = () =>
@@ -45,7 +43,7 @@ export default {
     }
   },
 
-  // 删掉整个键。某天一门作业都不剩时用，免得存档里留空壳记录
+  // 删掉整个键；某天一门都不剩时用，免得存档留空壳
   async deleteData(key) {
     try {
       const db = await initDB()
