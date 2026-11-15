@@ -10,6 +10,8 @@ export const editorCtx = {
   // 「刚在序号行行首按过回格」的提示记录，只记一个布尔
   headDeletePending: false,
   lastKeyWasBackspace: false,
+  // 回车刚新建的空行（光标正停在上面）；在该行停留期间不推「空行会显示为分割线」提示
+  justCreatedLine: -1,
   // 组字期间输入法把一次输入拆成好几笔事务，合攒起来一次性映射
   composingUpdates: [],
   composingDoc: null,

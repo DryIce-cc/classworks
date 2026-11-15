@@ -1,6 +1,7 @@
 // 行提示（coach）：瞄准当前行，显示/收掉提示气泡与箭头
 import { lineAt } from '@/utils/homeworkText'
 import { ARROW_TIP_OUTSIDE } from './constants'
+import { editorCtx } from '@/components/editor/context'
 
 export const coachMethods = {
   updateCurrentLine() {
@@ -20,9 +21,13 @@ export const coachMethods = {
       0,
       Math.min(caret - start - prefix, this.listMap.bodies[index].length),
     )
+    // 光标离开刚新建的空行后，标记作废
+    if (editorCtx.justCreatedLine !== index) editorCtx.justCreatedLine = -1
+    const justCreated = editorCtx.justCreatedLine === index
     if (
       !this.hasSelection &&
       !this.coach &&
+      !justCreated &&
       this.isDividerLine(index)
     ) {
       this.showCoach('divider', index, '空行会显示为分割线', '')

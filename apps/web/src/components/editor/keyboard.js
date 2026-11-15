@@ -52,6 +52,8 @@ export function enterAt(view) {
   }
   if (sel.head === line.to) {
     metas.splice(index + 1, 0, LINE_NONE)
+    // 新建的空行：光标正停在上面；dispatch 是同步的，提示判定会在里面跑，标记必须先于 dispatch 立好
+    editorCtx.justCreatedLine = index + 1
     view.dispatch({
       changes: { from: sel.head, insert: '\n' },
       selection: EditorSelection.cursor(sel.head + 1),
@@ -60,7 +62,9 @@ export function enterAt(view) {
     if (afterHeadDelete) emitNumberCoach(view)
     return true
   }
-  metas.splice(index + 1, 0, LINE_REFUSED)
+  // 行中回车：上半行继承原记号，下半行若是编号行就续上号（连号重算自动跟过来）
+  const splitMeta = meta === LINE_NUMBER ? LINE_NUMBER : LINE_REFUSED
+  metas.splice(index + 1, 0, splitMeta)
   view.dispatch({
     changes: { from: sel.head, insert: '\n' },
     selection: EditorSelection.cursor(sel.head + 1),
