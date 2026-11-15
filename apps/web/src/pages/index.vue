@@ -117,6 +117,7 @@
         :paused="state.dialogVisible"
         :ready="state.dataReady"
         :day-key="state.dateString"
+        :today-string="todayString"
         @open-dialog="openDialog"
       />
     </v-container>
@@ -157,7 +158,7 @@ import {
   setSetting,
   watchSettings,
 } from '@/utils/settings'
-import { dayDataKey, dayFromKey } from '@/utils/storageKeys'
+import { dayDataKey, dayFromKey, FUTURE_DAY } from '@/utils/storageKeys'
 import { copyImageToClipboard, hashBoard } from '@/utils/screenshot'
 import * as subjectStore from '@/utils/subjectStore'
 import { cloneDefaultSubjects } from '@/utils/subjects'
@@ -453,9 +454,9 @@ export default {
       return new Date()
     },
 
-    // 相对日期名
+    // 相对日期名。未来作业（FUTURE_DAY 伪日期）显示成「未来」
     dayName(dateString) {
-      return formatDayName(dateString)
+      return dateString === FUTURE_DAY ? '未来' : formatDayName(dateString)
     },
 
     // 定下「所看的这一天」：URL 上带了 date 就用它，否则今天。纯计算，
@@ -536,6 +537,12 @@ export default {
           this.storedDates.add(ds)
           days.push({ dateString: ds, homework: data.homework || {} })
         }
+        // 未来作业不占日期的一栏，排在所有日期之后
+        const future = await this.readStoredDay(FUTURE_DAY)
+        if (future) {
+          this.storedDates.add(FUTURE_DAY)
+          days.push({ dateString: FUTURE_DAY, homework: future.homework || {} })
+        }
         return days
       } catch (error) {
         console.warn('加载后续日期作业失败:', error)
@@ -606,6 +613,7 @@ export default {
         dateString: this.state.dateString,
         laterDays: this.laterDays,
         dayName: this.dayName,
+        todayString: this.todayString,
       })
     },
 
@@ -653,7 +661,10 @@ export default {
     // 卡片上点的是哪一天就进哪一天，没给就跟着展示板正在看的那天（点标题区走这条）
     openDialog(key, options = {}) {
       this.currentEditSubject = key
-      this.state.editDate = options.date || this.state.dateString
+      // 「未来」段落暂时没有直接编辑入口（内容只走预定流程维护）：
+      // 传回未来伪日期就退回当前所看的那天，免得面板拿它当真日期去算
+      this.state.editDate =
+        options.date && options.date !== FUTURE_DAY ? options.date : this.state.dateString
       this.state.dialogOrigin = options.origin || null
       this.state.dialogVisible = true
     },

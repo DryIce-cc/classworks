@@ -38,8 +38,10 @@ export function storedSubjectNames({ homework, preview, dateString, laterDays })
 
 // 同一科目的作业分块：当日在前，后续日期按日期升序，分隔线由渲染层处理。
 // 每块都带着 dateString，卡片区靠它分出「点哪块进哪一天」的可点范围。
-// dayName 由调用方传入：纯函数里不自己取当前时间，测试/缓存口径才稳定
-export function buildSegments({ subjectName, homework, preview, dateString, laterDays, dayName }) {
+// dayName 由调用方传入：纯函数里不自己取当前时间，测试/缓存口径才稳定。
+// todayString 也传进来：所看的这一天不是今天时（过去的板），当天这一段
+// 也得挂「某天的作业」的小标题——非今天的作业一律配黄色小标题
+export function buildSegments({ subjectName, homework, preview, dateString, laterDays, dayName, todayString }) {
   const segments = []
   const own = previewContent(preview, dateString, subjectName)
   const currentContent = own != null ? own : homework[subjectName]?.content
@@ -48,7 +50,7 @@ export function buildSegments({ subjectName, homework, preview, dateString, late
   if (currentContent?.trim()) {
     segments.push({
       dateString,
-      label: null,
+      label: dateString === todayString ? null : dayName(dateString),
       content: currentContent,
     })
   }

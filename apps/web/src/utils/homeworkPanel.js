@@ -20,6 +20,7 @@
 import { formatDayName, shiftDateString } from './date'
 import { isHeadingLine } from './homeworkText'
 import { parseReserveLine, resolveReserveDay, scopeTitle } from './homeworkReserve'
+import { FUTURE_DAY } from './storageKeys'
 
 // 任务、载体、量词三组词表。任务单独一行是因为点完它还有的下一步；
 // 「完成」不在这里：写完了这一条，面板自己认（见 onlyDone）
@@ -230,19 +231,21 @@ export function panelRows(line, today, scope, currentDate, selection) {
   ]
 }
 
-// 日期按钮：今天起往后五天，一共五个，连着各自代表的那天一起给。
-// 点亮哪个按钮得按「解出来是哪天」来比，不是按按钮上的字——
+// 日期按钮：今天起往后三天，第五格是「未来」（不绑日期，存 classworks-data-future，
+// 之后每一天都显示）。点亮哪个按钮得按「解出来是哪天」来比，不是按按钮上的字——
 // 用户写「周三」而按钮上写着「下周二」，也是同一天。
 // 「今天」永远指真正的今天，不是正在编辑的那一天：这里收的参数就叫 today，
-// 别把 currentDate 递进来
+// 别把 currentDate 递进来；「未来」那几个字本身不是日子词，靠 FUTURE_DAY 伪日期对上号。
+// 「未来」按钮写进标记里的就是「#未来的作业」，解析时解回 FUTURE_DAY
 function headingDayEntries(today) {
   const entries = []
-  for (let offset = 0; offset <= 4; offset++) {
+  for (let offset = 0; offset <= 3; offset++) {
     const date = shiftDateString(today, offset)
     // 第一格固定写「今天」，往后那几格用应用里现成的格式化日期
     // （明天 / 下周二 …），不另写一套——按钮上显示什么，
     // 写进标记里的就是同一个词，解析时自然解得回来
     entries.push({ word: offset === 0 ? '今天' : formatDayName(date), date })
   }
+  entries.push({ word: '未来', date: FUTURE_DAY })
   return entries
 }

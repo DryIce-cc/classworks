@@ -104,6 +104,7 @@
                 ref="editorRef"
                 class="hw-field"
                 :model-value="content"
+                :own-date="currentDate"
                 @update:model-value="onEditorUpdate"
                 @selection-change="onEditorSelection"
                 @coach="onEditorCoach"
@@ -157,6 +158,17 @@
       </v-card-text>
     </v-card>
 
+    <!-- 非今天段落的黄线：每段一根 1px 黄条，和箭头提示同一层（盖在卡片最外侧），
+         不会被卡片里的任何东西盖住或裁掉 -->
+    <div class="hwe-other-day-col" aria-hidden="true">
+      <div
+        v-for="(bar, index) in otherDayBars"
+        :key="index"
+        class="hwe-other-day-bar"
+        :style="{ top: bar.top + 'px', height: bar.height + 'px' }"
+      />
+    </div>
+
     <!-- 行指示箭头：浮在卡片之上（绝对定位、不占卡片排版），允许跨出卡片边界；
          尖端到目标行的距离写死 -->
     <div
@@ -190,16 +202,20 @@
             <path class="homework-arrow-head" d="M182,28 L196,36 L182,44" pathLength="1" />
             <g class="homework-arrow-fade homework-arrow-fade-top">
               <text class="homework-arrow-hint">
-                <textPath href="#hwArrowTextTop" startOffset="43%" text-anchor="middle">{{
-                  arrowHintTop
-                }}</textPath>
+                <textPath href="#hwArrowTextTop" startOffset="43%" text-anchor="middle"><tspan
+                  v-for="(seg, i) in arrowHintTop"
+                  :key="i"
+                  :class="{ 'homework-arrow-hint-yellow': seg.yellow }"
+                >{{ seg.text }}</tspan></textPath>
               </text>
             </g>
             <g class="homework-arrow-fade homework-arrow-fade-bottom">
               <text class="homework-arrow-hint">
-                <textPath href="#hwArrowTextBottom" startOffset="45%" text-anchor="middle">{{
-                  arrowHintBottom
-                }}</textPath>
+                <textPath href="#hwArrowTextBottom" startOffset="45%" text-anchor="middle"><tspan
+                  v-for="(seg, i) in arrowHintBottom"
+                  :key="i"
+                  :class="{ 'homework-arrow-hint-yellow': seg.yellow }"
+                >{{ seg.text }}</tspan></textPath>
               </text>
             </g>
           </svg>
@@ -238,7 +254,7 @@ import HomeworkKeypad from '@/components/home/HomeworkKeypad.vue'
 import HomeworkPhrasePanel from '@/components/home/HomeworkPhrasePanel.vue'
 import EditorZoomBar from '@/components/home/EditorZoomBar.vue'
 import dataProvider from '@/utils/dataProvider'
-import { dayDataKey } from '@/utils/storageKeys'
+import { dayDataKey, FUTURE_DAY } from '@/utils/storageKeys'
 import { getSetting, setSetting, watchSettings } from '@/utils/settings'
 import { formatDayName, parseDateString, shiftDateString, toDateString } from '@/utils/date'
 import { BOTTOM_KEYS, chipLabel, contextKeys, hints, panelRows } from '@/utils/homeworkPanel'
@@ -398,8 +414,10 @@ export default {
       arrowLeft: 0,
       arrowVisible: false,
       arrowPlaying: false,
-      arrowHintTop: '',
-      arrowHintBottom: '',
+      // 非今天段落的黄线：每个段落一段，盖在卡片最外侧
+      otherDayBars: [],
+      arrowHintTop: [],
+      arrowHintBottom: [],
       lastArrowLine: -1,
       // 当前挂着的提示：{ type, line, caret, content }。type 决定什么时候收
       coach: null,
@@ -465,7 +483,10 @@ export default {
       this.editorZoom = getSetting('editor.zoom') || 100
     })
     // 编辑器挂上后补挂滚动监听（eager 打开时编辑器在挂载阶段就已存在）
-    this.$nextTick(() => this.attachArrowScroll())
+    this.$nextTick(() => {
+      this.attachArrowScroll()
+      this.updateOtherDayBars()
+    })
   },
   beforeUnmount() {
     this.stopHoldRepeat()
@@ -1316,8 +1337,11 @@ export default {
         // 滚出去一次就收；收了不再回来（指向行早晚会被永久带走，带了提示也跟着走）
         dismissed: false,
       }
-      this.arrowHintTop = top
-      this.arrowHintBottom = bottom
+      // 提示文本一律归一成 [{ text, yellow? }]：纯文本包一段白色（黄色要另传分段）
+      const asSegments = (value) =>
+        Array.isArray(value) ? value : [{ text: String(value) }]
+      this.arrowHintTop = asSegments(top)
+      this.arrowHintBottom = asSegments(bottom)
       this.lastArrowLine = -1
       this.$nextTick(() => this.updateArrow())
     },
@@ -1349,6 +1373,9 @@ export default {
     // 箭头跟着光标所在行走：CodeMirror 给出的是光标行盒的视口坐标，
     // 换算到箭头列自己的局部坐标（整个面板 zoom 过，视口像素要除以缩放比例）
     updateArrow() {
+      // 非今天段落的黄线：不管箭头在哪儿——编辑、粘贴、翻日期、滚动，
+      // 走 updateArrow 的这些时机都把它跟上（等同于跟着提示刷）
+      this.updateOtherDayBars()
       const col = this.$refs.arrowCol
       const editor = this.getEditor()
       if (!col || !editor || !editor.getLineRect) return
@@ -1406,6 +1433,22 @@ export default {
           this.arrowPlaying = true
         })
       }
+    },
+    // 非今天段落的黄线：每段一根，盖在卡片最外侧那一条覆盖层上。
+    // 和箭头提示一样挂出去、盖住所有对话框内元素——卡片里面画的
+    // 东西不管 z-index 给多大，换了底色/牌面就位
+    updateOtherDayBars() {
+      const editor = this.getEditor()
+      const card = document.querySelector('.homework-dialog-content .hw-card')
+      if (!editor || !editor.getOtherDayBlocks || !card) return
+      const cardTop = card.getBoundingClientRect().top
+      const zoom = (this.editorZoom || 100) / 100
+      this.otherDayBars = editor
+        .getOtherDayBlocks()
+        .map((block) => ({
+          top: (block.top - cardTop) / zoom,
+          height: Math.max(1, (block.bottom - block.top) / zoom),
+        }))
     },
     // 滚动时箭头跟着走。对话框比屏幕高时是卡片自己滚（Vuetify 给 .hw-card 加的
     // overflow-y: auto，见 .hw-card），编辑器内部一般不滚；两处都挂上，
@@ -1555,12 +1598,12 @@ export default {
         if (chip.date !== this.currentDate && this.content !== before) {
           this.$nextTick(() => {
             if (!this.dialogVisible) return
-            this.showCoach(
-              'reserve',
-              this.currentLineIndex,
-              '已预定作业',
-              `作业会显示到${word}结束`,
-            )
+            // 「预定日期」「之后的每一天」刷黄——和预定标记本身同一款黄
+            const bottom =
+              chip.date === FUTURE_DAY
+                ? [{ text: '作业会显示在' }, { text: '之后的每一天', yellow: true }]
+                : [{ text: '作业会显示到' }, { text: word, yellow: true }, { text: '结束' }]
+            this.showCoach('reserve', this.currentLineIndex, '已预定作业', bottom)
           })
         }
         return
@@ -2115,6 +2158,9 @@ export default {
    干脆没有。这个面板开着十几秒就自动关，滚没滚动位置全靠肌肉记忆。
    滚还是照样能滚（滚轮、触摸都行） */
 .hw-card {
+  /* 展示板那套黄线要贴在卡片左边框上，v-card 默认的 overflow:hidden 会把
+     边框区域里的线裁掉，这里放开（圆角位置用不着裁，正文本来就进不了角） */
+  overflow: visible;
   /* 小键盘那一列总共占多宽：键位整块 156（跟 .numeric-keypad 的 width 同一个数），
      加它和左边那栏之间的 16px 间距。
      推荐面板要往这一列底下伸（见 .phrase-panel），键位又要挡住伸过去的那一段
@@ -2141,9 +2187,6 @@ export default {
    和左边的 16px 对齐 */
 .hw-panel {
   margin-top: -26px;
-  /* 往左挪一挪：这一栏默认 16px 的左内边距，挪到 6px 之后编辑框的左边缘
-     离卡片左边近一点。右内边距不动——右边那一列是键位整块，位置和它自己有关 */
-  padding-left: 6px;
 }
 
 /* 日期小标题：右侧放切换日期的按钮 */
@@ -2156,11 +2199,14 @@ export default {
 }
 
 /* 编辑区。编辑器就是正文本身，编号／# 画在它自己的 gutter 上（见 HomeworkEditor），
-   悬挂对齐靠那边给的悬挂缩进，这里只管让编辑器占满这一栏的宽度 */
+   悬挂对齐靠那边给的悬挂缩进，这里只管让编辑器占满这一栏的宽度。
+   「XX的作业」那一行按 Vuetify 弹窗默认内边距停在上面（不要动位置）；
+   编辑区整体往左落到 7px——嫌的是之前顶到边框上（→0）那次，一次都不许再往左动了 */
 .hw-area {
   display: flex;
   align-items: flex-start;
   width: 100%;
+  margin-left: -18px;
 }
 
 .hw-area :deep(.hw-field) {
@@ -2180,6 +2226,27 @@ export default {
 :deep(.v-chip) {
   cursor: pointer;
   user-select: none;
+}
+
+/* ===== 非今天段落的黄线 ===== */
+/* 每段一根 1px 黄条。和箭头提示同一层（都盖在对话框最外层）——
+   卡片里的任何元素画多少 z-index 都在它下面。颜色就是「非当日作业」的代表色，
+   和展示卡的边上黄线、小标题里的日子词同色 */
+.hwe-other-day-col {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.hwe-other-day-bar {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  background: #ffeb3b;
 }
 
 /* ===== 行指示箭头 ===== */
@@ -2259,6 +2326,11 @@ export default {
   text-anchor: middle;
 }
 
+/* 预定那条的「预定日期」「之后的每一天」：黄色就是「非当日作业」的代表色 */
+.homework-arrow-hint-yellow {
+  fill: #ffeb3b;
+}
+
 .homework-arrow-fade {
   opacity: 0;
 }
@@ -2269,7 +2341,7 @@ export default {
 }
 
 .homework-arrow.play .homework-arrow-fade-bottom {
-  animation: hwArrowHintFade 0.5s ease 0.7s forwards;
+  animation: hwArrowHintFade 0.5s ease 0.6s forwards;
 }
 
 @keyframes hwArrowHintFade {

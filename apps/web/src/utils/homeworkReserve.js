@@ -2,8 +2,9 @@
 // 也管小标题行开头那一截（# 和它后面那个空格，见 parseHeadingLine）——
 // 日期和标题名都从这里切出来，编辑框和展示板两边都拿它上色
 // 只认「# 哪天」这一层，不碰选区和面板
-import { WEEKDAY_CHARS, parseDateString, shiftDateString } from './date'
+import { WEEKDAY_CHARS, parseDateString, shiftDateString, toDateString } from './date'
 import { isBodyLine, isHeadingLine, sectionEnd, splitLines } from './homeworkText'
+import { FUTURE_DAY } from './storageKeys'
 
 // 日期字符串取周几
 function weekdayOf(dateString) {
@@ -11,7 +12,15 @@ function weekdayOf(dateString) {
   return Number.isInteger(day) ? WEEKDAY_CHARS[day] : ''
 }
 
-const DAY_PATTERN = '(今天|明天|后天|下?周[日一二三四五六])'
+// 日子词。三组之外的字一律当普通正文：
+//   相对词  今天/今日、明天/明日、后天/大后天、昨天/昨日、前天/大前天，还有「未来」
+//   周X     「周X」往后严格最近那天（老规矩）；可叠加上/本/下前缀按日历周解（下下下周二）
+//   日期    M月D日（今天前后六个月内解）、YYYY年M月D日（原样解）
+const REL_WORDS = '今天|今日|明天|明日|后天|大后天|昨天|昨日|前天|大前天|未来'
+const WEEK_WORDS = '(?:(?:上+|本|下+)周|周)[日一二三四五六]'
+const MD_WORDS = '\\d{1,2}月\\d{1,2}日'
+const YMD_WORDS = '\\d{4}年\\d{1,2}月\\d{1,2}日'
+const DAY_PATTERN = `((?:${REL_WORDS})|${WEEK_WORDS}|${YMD_WORDS}|${MD_WORDS})`
 
 // 日子词后面可以跟的那一串，两个都可有可无，所以下面几种算同一天：
 //   #明天  #明天的  #明天：  #明天的：  #明天的通知
@@ -220,23 +229,114 @@ export function parseReserveLine(line) {
   }
 }
 
-// 「明天」「后天」「周X」「下周二」都换成 YYYYMMDD，一律相对「今天」解，
+// 「未来」以外的相对词都换成 YYYYMMDD，一律相对「今天」解，
 // 不是相对正在编辑的那一天——这样标记不管过多少天再看，都解回原来那天，
 // 不会因为编辑的日期变了就搬错方向。UI 上和解析上「今天」都是同一个意思：真正的今天。
-// 周X 取严格往后最近的那天：今天就是那个周几时落到下周，带不带「下」都一样。
+// 「未来」不解出具体日期，统一落到 FUTURE_DAY 伪日期（classworks-data-future）。
+// 周X 分两种：
+//   带上/本/下前缀 → 日历周语义（周一起算）：上周二是上个日历周的周二，
+//     上上/下下下可叠加，各代表往前/往后一整周；本周二是本周的周二（可为过去）。
+//   不带前缀的「周X」 → 老规矩，严格往后最近那天：今天就是那个周几时落到下周。
+// 不带年份的「M月D日」解成今天往前往后六个月内的那一年：
+// 候选晚于「今天 + 6 个月」就取上一年，早于「今天 - 6 个月」就取下一年。
 // 解析不出来返回空串，这一行就当普通正文
 export function resolveReserveDay(word, today) {
   if (!word) return ''
-  if (word === '今天') return today
-  if (word === '明天') return shiftDateString(today, 1)
-  if (word === '后天') return shiftDateString(today, 2)
-  const name = word.slice(-1)
-  if (!WEEKDAY_CHARS.includes(name)) return ''
-  for (let offset = 1; offset <= 7; offset++) {
-    const dateString = shiftDateString(today, offset)
-    if (weekdayOf(dateString) === name) return dateString
+  if (word === '未来') return FUTURE_DAY
+  const rel = REL_OFFSETS[word]
+  if (rel !== undefined) return shiftDateString(today, rel)
+  // 带上/本/下前缀的周X：按日历周算（周一起算），各「上」往前一整周、各「下」往后一整周
+  const week = WEEK_PREFIXED.exec(word)
+  if (week) {
+    const index = mondayFirstIndex(week[2])
+    const delta = [...week[1]].reduce(
+      (sum, ch) => sum + (ch === '上' ? -1 : ch === '下' ? 1 : 0),
+      0,
+    )
+    return shiftDateString(mondayOf(today), delta * 7 + index)
+  }
+  // 不带前缀的「周X」：严格往后最近那天
+  const plain = WEEK_PLAIN.exec(word)
+  if (plain) {
+    const name = plain[1]
+    for (let offset = 1; offset <= 7; offset++) {
+      const dateString = shiftDateString(today, offset)
+      if (weekdayOf(dateString) === name) return dateString
+    }
+    return ''
+  }
+  // 「2028年11月3日」：原样解，年月日得是真实存在的日子
+  const ymd = YMD_FULL.exec(word)
+  if (ymd) return makeDateString(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]))
+  // 「11月3日」：今天往前往后六个月内的那一年
+  const md = MD_FULL.exec(word)
+  if (md) {
+    const month = Number(md[1])
+    const day = Number(md[2])
+    if (month < 1 || month > 12 || day < 1 || day > 31) return ''
+    const now = parseDateString(today)
+    const year = now.getFullYear()
+    const candidate = makeDateString(year, month, day)
+    if (!candidate) return ''
+    const back = shiftMonths(now, -6)
+    const forward = shiftMonths(now, 6)
+    if (parseDateString(candidate) > forward) return makeDateString(year - 1, month, day)
+    if (parseDateString(candidate) < back) return makeDateString(year + 1, month, day)
+    return candidate
   }
   return ''
+}
+
+const REL_OFFSETS = {
+  今天: 0,
+  今日: 0,
+  明天: 1,
+  明日: 1,
+  后天: 2,
+  大后天: 3,
+  昨天: -1,
+  昨日: -1,
+  前天: -2,
+  大前天: -3,
+}
+
+// 「上」「下」可重复叠加：下下下周二 = 往后三整周的周二。
+// 混用（上下周）不认，按普通正文处理
+const WEEK_PREFIXED = /^((?:上+|本|下+))周([日一二三四五六])$/
+const WEEK_PLAIN = /^周([日一二三四五六])$/
+const YMD_FULL = /^(\d{4})年(\d{1,2})月(\d{1,2})日$/
+const MD_FULL = /^(\d{1,2})月(\d{1,2})日$/
+
+// 周X 里周几的下标（周一为首，0 = 周一）
+function mondayFirstIndex(name) {
+  return (WEEKDAY_CHARS.indexOf(name) + 6) % 7
+}
+
+// 今天所在的那个星期一（YYYYMMDD）
+function mondayOf(dateString) {
+  const date = parseDateString(dateString)
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7))
+  return toDateString(date)
+}
+
+// 往前/往后数个月（月末按进位后的短月收，交给 Date 进位）
+function shiftMonths(date, delta) {
+  const shifted = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  shifted.setMonth(shifted.getMonth() + delta)
+  return shifted
+}
+
+// 拼一个真实存在的日子；月份/日号越界就返回空串（13月40日这种）
+function makeDateString(year, month, day) {
+  const date = new Date(year, month - 1, day)
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return ''
+  }
+  return toDateString(date)
 }
 
 // 正文里那一天的小标题下面那一节，在哪儿结束（也就是它最后一行内容之后）。
@@ -248,6 +348,24 @@ export function findDayBlockEnd(content, word) {
   const end = sectionEnd(lines, index + 1)
   // 节的末尾就是最后一行内容之后；它下面不再有内容时，那就是正文末尾
   return end < lines.length ? starts[end] : content.length
+}
+
+// 每一行实际归着哪一天（归不出具体日子就空串）。给编辑器的黄线用：
+//   小标题行解它的日子词；解不出来（#通知 这种）归当前编辑的这一天
+//   非标题行沿用所在块的归属——块从一个小标题起，到下一个小标题前为止
+//   （篇首那一块也算一块）
+// editDay 空串时篇首那块和解不出日子的标题一律留空串，调用方怎么处理自己定
+export function lineReserveDays(lines, editDay, today) {
+  const owners = []
+  let owner = editDay
+  for (const line of lines) {
+    if (isHeadingLine(line)) {
+      const parsed = parseHeadingLine(line)
+      owner = (parsed?.word && resolveReserveDay(parsed.word, today)) || editDay || ''
+    }
+    owners.push(owner)
+  }
+  return owners
 }
 
 // 完成编辑、或者翻日期的时候扫一遍正文，把手工写的预定标记落实到具体日期上。

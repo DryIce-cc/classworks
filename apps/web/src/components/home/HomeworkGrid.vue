@@ -35,7 +35,7 @@
             <!-- 科目名独占一行，小标题按段落正常单独显示。
                  这一行没有自己的点击处理，冒泡到卡片上：不带日期进编辑面板，
                  也就是跟着展示板正在看的那天（正常情况下就是今天） -->
-            <v-card-title class="hw-card-title" :style="contentStyle">
+            <v-card-title class="hw-card-title" :class="{ 'hw-card-title--other': titleOther(item) }" :style="contentStyle">
               <span class="hw-card-subject">{{ item.name }}</span>
               <!-- 首行就是 # 行时并到科目名后面，不单独占一行；日期/标题名的颜色和字号
                    跟正文里的小标题完全一致 -->
@@ -57,26 +57,30 @@
               >
                 <template v-for="(block, bi) in day.blocks" :key="bi">
                   <v-divider v-if="di > 0 || bi > 0" class="hw-divider" />
-                  <!-- 日期有、或者这段有自定义小标题，就出小标题：后面的日子光有正文也是要出
-                       「明天的作业」的，别因为没有自定义小标题就把它吞了。
-                       日期那几个字刷黄（编辑框里也是黄的，两边看齐），标题名跟正文一样颜色 -->
-                  <div v-if="!block.inTitle && (day.date || block.custom)" class="segment-label">
-                    <span class="label-date">{{ day.date }}</span>
-                    <span class="label-de">{{ day.date ? '的' : '' }}</span>
-                    <span class="label-name">
-                      <span v-if="block.day" class="label-date">{{ block.day }}</span><span :class="{ 'label-date': !block.custom }">{{ block.title }}</span>
-                    </span>
-                  </div>
-                  <div class="hw-paragraph">
-                    <!-- 悬挂只给有序号的行：序号占一格、文本悬挂缩进，折行对齐到序号后面；
-                         没序号的行走普通的、顶格，不占格 -->
-                    <div
-                      v-for="(line, ti) in block.lines"
-                      :key="ti"
-                      class="hw-line"
-                      :class="{ 'hw-line-num': line.number && !block.hideNumber }"
-                      :style="line.number && !block.hideNumber ? { '--hw-line-num-col': `${line.col}em` } : null"
-                    ><span v-if="line.number && !block.hideNumber" class="hw-num">{{ line.number }}.</span>{{ line.text }}</div>
+                  <!-- 每个非今天的段落单独贯穿一条黄线：从它的小标题到这一段正文结束，
+                       分隔线不进线里，今天的段落不划线 -->
+                  <div class="hw-block" :class="{ 'hw-block--other': day.other }">
+                    <!-- 日期有、或者这段有自定义小标题，就出小标题：后面的日子光有正文也是要出
+                         「明天的作业」的，别因为没有自定义小标题就把它吞了。
+                         日期那几个字刷黄（编辑框里也是黄的，两边看齐），标题名跟正文一样颜色 -->
+                    <div v-if="!block.inTitle && (day.date || block.custom)" class="segment-label">
+                      <span class="label-date">{{ day.date }}</span>
+                      <span class="label-de">{{ day.date ? '的' : '' }}</span>
+                      <span class="label-name">
+                        <span v-if="block.day" class="label-date">{{ block.day }}</span><span :class="{ 'label-date': !block.custom }">{{ block.title }}</span>
+                      </span>
+                    </div>
+                    <div class="hw-paragraph">
+                      <!-- 悬挂只给有序号的行：序号占一格、文本悬挂缩进，折行对齐到序号后面；
+                           没序号的行走普通的、顶格，不占格 -->
+                      <div
+                        v-for="(line, ti) in block.lines"
+                        :key="ti"
+                        class="hw-line"
+                        :class="{ 'hw-line-num': line.number && !block.hideNumber }"
+                        :style="line.number && !block.hideNumber ? { '--hw-line-num-col': `${line.col}em` } : null"
+                      ><span v-if="line.number && !block.hideNumber" class="hw-num">{{ line.number }}.</span>{{ line.text }}</div>
+                    </div>
                   </div>
                 </template>
               </div>
@@ -124,7 +128,9 @@ import { holdLeavingBox } from '@/utils/domHold'
 import { splitContent } from '@/utils/homeworkList'
 import { parseHeadingLine } from '@/utils/homeworkReserve'
 import { isBodyLine, isHeadingLine } from '@/utils/homeworkText'
+import { toDateString } from '@/utils/date'
 import { captureElement } from '@/utils/screenshot'
+import { FUTURE_DAY } from '@/utils/storageKeys'
 import {
   buildMasonryLayout,
   buildRowLayout,
@@ -163,6 +169,9 @@ export default {
     // 当前展示的日期。按天缓存布局，切回看过的某天时先直接用缓存，
     // 再在后台重算校正（缓存只在内存里，不落盘）
     dayKey: { type: String, default: '' },
+    // 真正的今天（YYYYMMDD）。判断哪一段是「非今天的作业」用：
+    // 当天段不管看的是过去还是未来，只要不是今天就刷黄线
+    todayString: { type: String, default: '' },
   },
   emits: ['open-dialog'],
   data() {
@@ -508,9 +517,15 @@ export default {
     holdLeavingBox,
 
     // 点卡片上某一天的那一块：直接进那一天，不用先进今天再自己往前翻。
-    // 卡片冒泡上来的那次点击（标题区、卡片留白）不带日期，走的是另一条路
+    // 卡片冒泡上来的那次点击（标题区、卡片留白）不带日期，走的是另一条路。
+    // 「未来」段落目前没有直接编辑入口（内容只走预定流程维护），
+    // 点它等同点卡片本身，进当前所看的那天
     openDay(item, day, event) {
       if (!day?.dateString) return
+      if (day.dateString === FUTURE_DAY) {
+        this.$emit('open-dialog', item.key, { origin: this.cardRect(event) })
+        return
+      }
       this.$emit('open-dialog', item.key, { date: day.dateString, origin: this.cardRect(event) })
     },
 
@@ -1083,10 +1098,12 @@ export default {
     // 每段有标题行就是「日期的 + 标题名」，没有就是「日期的作业」，
     // 当天又没有标题行时不出小标题，只留分割线。
     // 一天一块（不是一段一块）是渲染层划点击区的依据：同一天的几段，
-    // 连同分隔它们的线，点哪儿都该进那一天
+    // 连同分隔它们的线，点哪儿都该进那一天。
+    // other：这一块是不是「非今天的作业」——段落左边贯穿一条黄色细线
     buildDays(item) {
       const days = []
       const segments = item.segments || []
+      const today = this.todayString || toDateString(new Date())
       // 与 segments 一一对应，解析结果只算一遍
       const parsed = this.parsedSegments(item)
       for (let index = 0; index < segments.length; index++) {
@@ -1100,8 +1117,11 @@ export default {
             title: head.gap + head.title,
             lines: para.lines,
             // 作业文本首行就是 # 行：这一块的标题已经并到科目名后面了，
-            // 正文照常渲染，不再重复出小标题
-            inTitle: index === 0 && paraIndex === 0 && para.heading !== null,
+            // 正文照常渲染，不再重复出小标题。全文开头的小标题无论是手写的
+            // 还是渲染层自己补的（整段来自某一天、正文里没有 # 行），都并到
+            // 科目名后面，走同一套
+            inTitle:
+              index === 0 && paraIndex === 0 && (para.heading !== null || !!segment.label),
           }
         })
         // 空的段（比如正文只剩空行）不占一块；只有 # 行没有正文的段要留下，
@@ -1117,15 +1137,30 @@ export default {
           date: segment.label || '',
           dateString: segment.dateString,
           blocks: visible,
+          other: segment.dateString !== today,
         })
       }
       return days
     },
-    // 卡片首行的 # 小标题（没有就是 null）。展示时并到科目名后面，
-    // 和 buildDays 里标 inTitle 的那一块共用同一份解析缓存
+    // 卡片首行的小标题（没有就是 null）。展示时并到科目名后面，
+    // 和 buildDays 里标 inTitle 的那一块共用同一份解析缓存。
+    // 第一段来自某一天、正文里没有 # 行：渲染层会自动补「未来的作业」这类
+    // 小标题——它和手写的 # 行同样并到科目名后面，不是另起一行再抄一遍
     titleHeading(item) {
       const parsed = this.parsedSegments(item)
-      return parsed[0]?.[0]?.heading || null
+      const first = parsed[0]?.[0]
+      if (first?.heading) return first.heading
+      const seg = item.segments?.[0]
+      if (seg?.label) return { day: `${seg.label}的`, gap: '', title: '作业' }
+      return null
+    },
+    // 首段是并到科目名后面的「非今天」小标题：这种情况下科目名也划进黄线范围，
+    // 线从标题栏一直落到该段正文结束（见 .hw-card-title--other）
+    titleOther(item) {
+      const first = item.segments?.[0]
+      if (!first || !this.titleHeading(item)) return false
+      const today = this.todayString || toDateString(new Date())
+      return first.dateString !== today
     },
     // 一张卡各段正文的解析结果，按 segments 的顺序排。
     // 正常走 parsedCards 那份缓存；缓存里没有（理论上不会发生）就现解析一份兜底，
@@ -1256,12 +1291,18 @@ export default {
   padding-bottom: var(--hw-stretch, 0px);
   /* 自己给手型光标，不用 Vuetify 的 .cursor-pointer */
   cursor: pointer;
+  /* v-card 默认 overflow:hidden，会把贴在左边框上的黄线裁掉，这里放开 */
+  overflow: visible;
 }
 
 /* 标题字号由 contentStyle 绑定，与正文一致。
    科目名和首行小标题排在同一行，按普通行内文字自然换行、不省略。
-   v-card-title 自带 nowrap + ellipsis，这里一并覆盖掉 */
+   v-card-title 自带 nowrap + ellipsis，这里一并覆盖掉。
+   overflow:visible：v-card-title 默认裁剪，黄线（.hw-card-title--other::after）要从标题栏
+   画到正文起点，正压在左边框那一段——裁了就出不来了。
+   position:relative：黄线要从标题栏画下去 */
 .hw-card-title {
+  position: relative;
   padding: 8px 0 6px 12px;
   white-space: normal;
   overflow: visible;
@@ -1288,8 +1329,8 @@ export default {
   min-width: 0;
   font-size: 0.8em;
   line-height: 1.5;
-  /* 小标题到正文的间距，与科目名到小标题一致 */
-  margin-bottom: var(--hw-gap);
+  /* 小标题到正文的间距，比科目名到小标题紧一点 */
+  margin-bottom: 3px;
 }
 
 /* 日期和「的」不压缩。
@@ -1313,9 +1354,11 @@ export default {
 }
 
 /* 标题行这里要压过 .segment-label 的 flex：改成行内排布，
-   才能跟在科目名后面自然折行，而不是整体另起一行 */
+   才能跟在科目名后面自然折行，而不是整体另起一行。
+   比正文略小一档，baseline 对齐后字面中心略低，抬一点点和科目名看齐 */
 .hw-card-title .hw-card-heading {
   display: inline;
+  vertical-align: 2px;
   margin-left: 0.5em;
   margin-bottom: 0;
 }
@@ -1331,6 +1374,39 @@ export default {
 .hw-divider {
   margin: var(--hw-gap) 0;
   opacity: 0.35;
+}
+
+/* 非今天的段落：段左贯穿一条黄色细线，从小标题到这一段正文快结束。
+   段线就停在 .hw-block 的上下边缘——分隔线、今天的段落都不进线。
+   正文位置不动，只画线（黄色就是「非当日作业」的代表色，编辑框里同色）。
+   线精准覆盖在卡片左边框上（v-card 边框就是 1px）：这一小段边框看上去就是黄的。
+   底端比段落底边略上一点 */
+.hw-block {
+  position: relative;
+}
+
+.hw-block--other::before {
+  content: '';
+  position: absolute;
+  /* v-card 的边框是 1px 的细线，黄线同宽同位整段盖住它 */
+  left: -13px;
+  top: 0;
+  bottom: 2px;
+  width: 1px;
+  background: #ffeb3b;
+}
+
+/* 首段小标题并到科目名行的场合，科目名也划进黄线范围：线从标题文字顶部
+   一直落到这段正文起点——底端正好盖住 v-card-text 的上内边距，和段线上下连成一条 */
+.hw-card-title--other::after {
+  content: '';
+  position: absolute;
+  /* 和卡片边框同宽同位，和段线连成一条 */
+  left: -1px;
+  top: 8px;
+  bottom: -6px;
+  width: 1px;
+  background: #ffeb3b;
 }
 
 .hw-paragraph {
@@ -1365,6 +1441,9 @@ export default {
   /* 右边那一个空格靠 margin-right 让出来，不能写进 padding：
      写进 padding 的话这一段宽度会被 padding-left 算两次，正文折行位置就错了 */
   margin-right: var(--hw-num-gap, 0);
+  /* 往左挪一点：整行靠 text-indent 悬挂回行首，编号再补这一截 margin
+     顶进 12px 的 padding 里——序号比正文更靠左，但不碰边框 */
+  margin-left: -6px;
   /* nowrap 是保命的：编号一旦窄到装不下，它会在自己的框里折成两行，
      整行高度跟着翻倍，看上去就成了「序号和正文换了行」。
      宁可让它顶出去一点，也不能让它折行 */

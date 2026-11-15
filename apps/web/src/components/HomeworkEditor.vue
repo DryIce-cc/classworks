@@ -20,12 +20,16 @@ import { defaultKeymap, deleteCharBackward, history, historyKeymap } from '@code
 import { STORED_NUMBER, ghostNumber, joinContent, nextNumber, renumberAll, splitContent, stripBareNumbers } from '@/utils/homeworkList'
 import { smartPaste } from '@/utils/homeworkPaste'
 import { isBodyLine, isHeadingLine } from '@/utils/homeworkText'
-import { HEADING_PREFIX, parseHeadingLine } from '@/utils/homeworkReserve'
+import { HEADING_PREFIX, lineReserveDays, parseHeadingLine } from '@/utils/homeworkReserve'
+import { toDateString } from '@/utils/date'
 
 const props = defineProps({
   // 存储文本。行首「N. 」编号、「#」小标题记号都在里面，怎么解析完全照
   // homeworkList / homeworkReserve 的既有口径，编辑框这边不另立一套
   modelValue: { type: String, default: '' },
+  // 正在编辑的是哪一天（YYYYMMDD）。黄线判断用：这一行归非今天的作业就刷线。
+  // 不传就当「正在编辑今天」
+  ownDate: { type: String, default: '' },
 })
 const emit = defineEmits(['update:modelValue', 'selection-change', 'coach'])
 
@@ -225,7 +229,7 @@ function toggleRefuse(view, pos) {
   emit('selection-change', selectionPayload())
 }
 
-// ===== 藏起记号、给日子词和标题名上色 =====
+
 
 class HideWidget extends WidgetType {
   toDOM() {
@@ -313,6 +317,46 @@ class CellMarker extends GutterMarker {
   }
 }
 
+// 非今天段落的黄线：按段落算一组行号范围（段落 = 空行自然断开的一段），
+// 供覆盖层摆绝对定位的条——数据只从 doc 里取，配上行号和单元格的高度摆出来
+function otherDayParagraphs(state) {
+  const texts = []
+  for (let i = 1; i <= state.doc.lines; i++) texts.push(state.doc.line(i).text)
+  const today = toDateString(new Date())
+  // 当前编辑的这一天；没传就按「正在编辑今天」算
+  const editDay = props.ownDate || today
+  const owners = lineReserveDays(texts, editDay, today)
+  const runs = []
+  let start = null
+  for (let i = 0; i < texts.length; i++) {
+    const active = texts[i].trim() !== '' && owners[i] !== today
+    if (active) {
+      if (start === null) start = i
+    } else if (start !== null) {
+      runs.push([start, i - 1])
+      start = null
+    }
+  }
+  if (start !== null) runs.push([start, texts.length - 1])
+  return runs
+}
+
+// 「非今天段落」的视口矩形（和箭头提示一样用 coordsAtPos 量行盒位置）。
+// 黄线由对话框挂在卡片外层那一条覆盖层上，盖在所有对话框内元素之上
+function getOtherDayBlocks() {
+  if (!view) return []
+  const doc = view.state.doc
+  const runs = otherDayParagraphs(view.state)
+  return runs
+    .map(([from, to]) => {
+      const a = view.coordsAtPos(doc.line(from + 1).from)
+      const b = view.coordsAtPos(doc.line(to + 1).from)
+      if (!a || !b) return null
+      // 每段上下各缩一点：段与段之间留一点空隙，显得像独立的线
+      return { top: a.top + 1, bottom: b.bottom - 4 }
+    })
+    .filter(Boolean)
+}
 // 拆行这件事一帧里可能被问好几次（每行都要），按 doc 缓存一份拆好的结果
 let mappedDoc = null
 let mapped = null
@@ -549,12 +593,15 @@ function deleteAt(view, forward) {
     view.dispatch({ selection: EditorSelection.cursor(line.from + mlen) })
     return true
   }
-  // 首行行首按退格：吃掉这一下。
-  // 那前面就是记号本身。记号是零宽的、又是一段原子区（见 EditorView.atomicRanges），
-  // 交给原生的话它会一步跨过整块原子区，退格把「1. 」连号带空格整个删掉——
-  // 行号就此消失，编号栏跟着掉成暗点。空行这里也不再顺手标「这一行不要编号」，
-  // 用户真要这个行不要编号，去点左栏那一格
+  // 首行行首按退格：吃掉这一下（全文首没有前一行可并，让原生来的话会
+  // 一步跨过整块记号原子区，把「1. 」连号带空格删掉——行号就此消失）。
+  // 如果是编号行 / 虚拟编号的空行，顺手把「编号怎么切」挂上：这一下本来就是空操作，
+  // 箭头是唯一的反馈。弹过就把记录消费掉，随后的回车不再挂第二遍
   if (!forward && line.number === 1 && sel.head === line.from + mlen) {
+    if (armed) {
+      headDeletePending = false
+      emitNumberCoach()
+    }
     return true
   }
   // 全文最开头按删除键：正文是空的就吃掉这一下——没有可删的，也别落到下面
@@ -1026,6 +1073,7 @@ onMounted(() => {
           lineMarker: (v, block) => cellFor(v, block),
           lineMarkerChange: (update) =>
             update.selectionSet ||
+            update.docChanged ||
             update.startState.field(refusedField) !== update.state.field(refusedField),
           domEventHandlers: {
             mousedown: (v, block) => {
@@ -1132,6 +1180,7 @@ defineExpose({
   pasteText,
   getCaretRect,
   getLineRect,
+  getOtherDayBlocks,
 })
 
 // 光标所在行的行盒位置（视口坐标），外加点正文文字起始的左边线和行号栏左边线。
@@ -1184,12 +1233,15 @@ watch(
     })
   },
 )
+
 </script>
 
 <style scoped>
 .hwe-root {
   font-size: inherit;
   line-height: 1.5;
+  /* 黄线覆盖层相对它定位 */
+  position: relative;
 }
 
 .hwe-root :deep(.cm-editor) {
@@ -1246,7 +1298,8 @@ watch(
 }
 
 .hwe-root :deep(.hwe-gutter) {
-  min-width: 2.2em;
+  /* 编号栏给窄一点，正文跟着往左挪；编号靠右贴着栏的右缘 */
+  min-width: 1.7em;
 }
 
 .hwe-root :deep(.hwe-gutter .cm-gutterElement) {
@@ -1264,8 +1317,8 @@ watch(
 
 .hwe-root :deep(.hwe-mark) {
   position: absolute;
-  top: 0.15em;
-  right: 4px;
+  top: 0.3em;
+  right: 6px;
   font-size: 0.8em;
   white-space: nowrap;
   user-select: none;
