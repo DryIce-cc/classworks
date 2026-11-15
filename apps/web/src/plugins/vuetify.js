@@ -1,19 +1,10 @@
-/**
- * plugins/vuetify.js
- *
- * Framework documentation: https://vuetifyjs.com
- */
-
-// Styles
-// 不再引 @mdi/font 的图标字体（约 820KB，7400+ 字形，这里只用 22 个）。
-// 改用 SVG：路径见 icons/mdi.js，装机体积和首屏都受益
+// 不再引 @mdi/font 的图标字体。改用 SVG：路径见 icons/mdi.js
 //
 // 这个入口只带 settings/generic/elements/utilities，组件样式由
 // vite-plugin-vuetify 按需注入。utility 家族在 styles/settings.scss 里按
 // 模板实际用到的类裁掉了大半，所以这里保持引整份即可，不必逐个 @use
 import 'vuetify/styles'
 
-// Composables
 import { h } from 'vue'
 import { createVuetify } from 'vuetify'
 import { zhHans } from 'vuetify/locale'
@@ -40,7 +31,6 @@ const mdiByName = {
   },
 }
 
-// https://vuetifyjs.com/en/introduction/why-vuetify/#feature-guides
 export default createVuetify({
   icons: {
     defaultSet: 'mdi',

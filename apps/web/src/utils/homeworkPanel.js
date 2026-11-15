@@ -17,8 +17,6 @@
 //
 // 数字和量词介词不在面板上，放在小键盘底下。面板只往正文里加字：
 // 不加空格，也不改字。要空格按小键盘的空格，点错了按小键盘的删除往回删。
-// （原 homeworkPhrases.js 拆分出来，函数体原样搬运）
-
 import { formatDayName, shiftDateString } from './date'
 import { isHeadingLine } from './homeworkText'
 import { parseReserveLine, resolveReserveDay, scopeTitle } from './homeworkReserve'
@@ -133,7 +131,7 @@ function recitePending(line) {
 // 「小蓝p30~35」「完成小蓝」「mq」都算——词库认不认得先不管，有内容就能给建议。
 // 量词在这一层仍算内容（所以「1题」能把换行那个键点亮）；只有决定翻不翻页时
 // 才把它们摘掉，见 pageLetters
-export function hasContent(line) {
+function hasContent(line) {
   return lettersOnly(line) !== ''
 }
 
@@ -220,12 +218,10 @@ export function panelRows(line, today, scope, currentDate, selection) {
     ]
   }
   // 最后一页不再分书/卷/默写——认得出是哪种反而让同一件事在不同行上长得不一样，
-  // 按之前还得先想一遍这是哪一类
+  // 否则还得先想一遍这是哪一类
   return [
-    // 第一行永远是正反面：不管这一行是订正、默写还是写着「完成」，都还能接着补内容。
-    // newline 叫渲染层在「正面/反面」后头补一个换行按钮：写完一条另起一行是这个
-    // 面板上最常用的动作，摆在词条后头比只在小键盘里按那一下顺手
-    { groups: [CONTENT_ROW], newline: true },
+    // 第一行永远是正反面：不管这一行是订正、默写还是写着「完成」，都还能接着补内容
+    { groups: [CONTENT_ROW] },
     // 收尾建议要接在已有内容后面，所以带 comma 标记：按下时先补一个逗号再写词。
     // 用户自己已经打了逗号、或者已经在接着写这个词，就只补剩下的（见 insertWord）
     hasContent(line) ? { groups: [SUGGEST_WORDS], comma: true } : { groups: [] },

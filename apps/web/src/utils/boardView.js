@@ -4,7 +4,7 @@
 // 某一天某个科目的预览正文。没有这一天的预览就返回 null，调用方据此回落到存档。
 // 用 in 而不是真值判断：正文被删空时预览值是空串，那也得算数——
 // 不然就会回落到存档里那份旧内容，把刚删掉的又显示出来
-export function previewContent(preview, dateString, subjectName) {
+function previewContent(preview, dateString, subjectName) {
   const day = preview[dateString]
   if (!day || !(subjectName in day)) return null
   return day[subjectName]

@@ -1,8 +1,8 @@
 // 卡片全部绝对定位：x/y/宽/高由求解器算好，组件直接写进 inline style。
 // 位置和尺寸用同一时长、同一条曲线过渡，上下相邻卡片的 11px 间距在整段动画里不变。
 .grid-masonry {
-  // 一圈留白用 margin 而不是 padding。下边距比上面多一截：原来「添加作业」
-  // 那块自己带 mt-4（16px），它的上外边距让给 margin-top:auto 了，间距挪到这儿
+  // 一圈留白用 margin 而不是 padding。下边距比上面多一截：「添加作业」
+  // 那块的上外边距让给 margin-top:auto 了，间距挪到这儿
   margin: 10px 10px 26px;
   padding: 0;
   // 离场卡片、绝对定位的卡片都以本区块为定位父级
@@ -78,7 +78,7 @@ html .v-theme--dark {
 // 下方"添加作业"卡片区：间距参数独立，与上方作业展示区互不影响。
 // margin-top: auto 是「贴在页面底部」的全部做法——作业卡片不满一屏时，
 // 这行空白全被它吃掉，卡片落在视口底边；写满一屏（页面开始滚）时空白是 0，
-// 照旧跟在作业卡片后面。上方 .grid-masonry 的下外边距里已经留出了原来 mt-4 那 16px
+// 照旧跟在作业卡片后面。上方 .grid-masonry 的下外边距里已经留出那 16px
 .empty-subjects {
   margin-top: auto;
   border-top: 1px solid rgba(0, 0, 0, 0.12);

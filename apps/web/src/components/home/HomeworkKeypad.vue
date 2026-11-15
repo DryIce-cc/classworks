@@ -74,7 +74,7 @@
       </div>
       <div class="keypad-row">
         <!-- 按住连删：延迟和重复速度都照 Windows 键盘的默认值，
-             见 HOLD_REPEAT_DELAY / HOLD_REPEAT_INTERVAL 的注释。
+             见父级 startHoldRepeat 里的 HOLD_REPEAT_DELAY / HOLD_REPEAT_INTERVAL。
 
              起始挂在 pointerdown 上，不能挂 mousedown：触屏上 mousedown
              是在 pointerup 之后才合成出来的，挂在它上面的话，抬手那一下
@@ -133,7 +133,6 @@
       </div>
 
       <!-- 粘贴按钮：跟着键位整块飘，横着在量词下面居中（见 .paste-bar）。
-           原来它在左栏、正文和推荐面板之间，现在跟键位并排放在右栏，
            键位和粘贴都是「整块往正文里加字」的，一起摆一起按更顺手 -->
       <div class="paste-bar">
         <v-btn
@@ -145,18 +144,6 @@
         >
           粘贴
         </v-btn>
-        <!-- @mousedown.prevent 不能少：这一下失败时面板还开着（剪贴板读不到、
-             或者剪贴板是空的），焦点要留在编辑框里接着写，不被按钮抢走 -->
-<!--        <v-btn
-          size="small"
-          variant="elevated"
-          color="primary"
-          prepend-icon="mdi-content-paste"
-          @mousedown.prevent
-          @click="$emit('paste-and-complete')"
-        >
-          粘贴并完成
-        </v-btn>-->
       </div>
     </div>
   </div>
@@ -193,7 +180,7 @@ export default {
     },
   },
   // hold-stop 由父级挂在 window 上的监听收尾（见 startHoldRepeat），这里不重复触发
-  emits: ['insert', 'paste', 'paste-and-complete', 'hold-start', 'hold-stop', 'next-line', 'toggle-heading'],
+  emits: ['insert', 'paste', 'hold-start', 'next-line', 'toggle-heading'],
   methods: {
     // 行首按空格没意义，那一格换成「摘掉／补上 #」，和左边编号栏那一格是同一个动作
     onSpaceKey() {

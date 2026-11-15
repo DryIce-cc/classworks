@@ -149,15 +149,6 @@
   min-width: 40px;
 }
 
-// TODO: 全局设定 touch-action: manipulation; 提升响应速度
-.no-select {
-  -webkit-user-select: none;
-  -moz-user-select: none;
-  -ms-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
-
 // 通用淡入淡出：凡是「硬切」的显示/隐藏都用它，模板里写 <Transition name="fade">。
 // 入场 180ms 减速、出场 120ms 加速：进场柔和、离场利落，短到几乎察觉不到过程，
 // 只把「啪」的一下抹平。

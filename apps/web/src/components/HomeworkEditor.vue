@@ -449,7 +449,7 @@ function lineHeadIndex(view) {
   return -1
 }
 
-// 提示：回车之后光标正好停在某一行的行首，就把「删除键摘不掉编号」这条报给面板。
+// 提示：回车之后光标正好停在某一行的行首，就把「编号怎么切」这条报给面板。
 // 光标不在行首（比如已经并到上一行末尾）就不报——那时候已经没有「该行」可言
 function emitNumberCoach() {
   const sel = view.state.selection.main
@@ -470,7 +470,7 @@ function enterAt(view) {
   }
   const line = view.state.doc.lineAt(sel.head)
   const mlen = markerLen(line.text)
-  // 上一次删除键按在序号行行首上：这下车之后光标停在行首就该提示怎么切编号。
+  // 上一次回格按在序号行行首上：这下车之后光标停在行首就该提示怎么切编号。
   // 只消费一次
   const afterHeadDelete = headDeletePending
   headDeletePending = false
@@ -509,9 +509,10 @@ function enterAt(view) {
   return true
 }
 
-// 「刚在序号行行首按过删除键」这件事。删除键摘不掉编号（那是设计如此：退格是删字，
+// 「刚在序号行行首按过回格」这件事。回格摘不掉编号（那是设计如此：退格是删字，
 // 不是改这一行要不要编号），用户按完往往会接着按回车；那时候补一条提示，
-// 告诉他编号怎么切。只记一个布尔：下一次回车时消费掉，别的按键先把它清掉
+// 告诉他编号怎么切。只记一个布尔：下一次回车（含小键盘「换行」按钮）消费掉，
+// 别的按键先把它清掉
 let headDeletePending = false
 
 // 退格在行首。这把键只额外认一件事：摘掉小标题行首的 #。
@@ -533,15 +534,16 @@ function deleteAt(view, forward) {
     return true
   }
   const mlen = markerLen(line.text)
-  // 序号行（有编号，或者空行——空行也挂着虚拟序号）行首按了删除键：记一笔，
-  // 紧接着按回车时补一条「编号怎么切」的提示
-  if (
+  // 序号行（有编号，或者挂着虚拟序号的空行——被用户明说不要编号的空行不算）行首按了
+  // 回格：记一笔，紧接着按回车时补一条「编号怎么切」的提示。
+  // 删除键不作数，而且不满足条件时把旧记录清掉——要求「下一个按下的键就是回车」
+  const armed =
+    !forward &&
     sel.head === line.from + mlen &&
     !isHeadingLine(text) &&
-    (numberLen(line.text) > 0 || bodyOf(line.text).trim() === '')
-  ) {
-    headDeletePending = true
-  }
+    (numberLen(line.text) > 0 ||
+      (bodyOf(line.text).trim() === '' && !isRefused(view.state, line.from)))
+  headDeletePending = armed
   // 光标落在记号里面：挪到记号后面，绝不删记号本身
   if (sel.head < line.from + mlen) {
     view.dispatch({ selection: EditorSelection.cursor(line.from + mlen) })
@@ -550,26 +552,24 @@ function deleteAt(view, forward) {
   // 首行行首按退格：吃掉这一下。
   // 那前面就是记号本身。记号是零宽的、又是一段原子区（见 EditorView.atomicRanges），
   // 交给原生的话它会一步跨过整块原子区，退格把「1. 」连号带空格整个删掉——
-  // 行号就此消失，编号栏跟着掉成暗点。正文是空的才走「明说这一行不要编号」。
+  // 行号就此消失，编号栏跟着掉成暗点。空行这里也不再顺手标「这一行不要编号」，
   // 用户真要这个行不要编号，去点左栏那一格
   if (!forward && line.number === 1 && sel.head === line.from + mlen) {
-    if (!text.trim() && !isRefused(view.state, line.from)) {
-      toggleRefuse(view, line.from)
-    }
     return true
   }
-  // 全文最开头：正文是空的，「这一行不要编号」用一次；其余没有可删的，原生自己会什么都不做
+  // 全文最开头按删除键：正文是空的就吃掉这一下——没有可删的，也别落到下面
+  // 「删掉换行、并行还摘掉下一行记号」那条路去；有字的交给原生删第一个字符
   if (sel.head === 0) {
-    if (!text.trim() && !isRefused(view.state, line.from)) {
-      toggleRefuse(view, line.from)
-      return true
-    }
-    return false
+    return !text.trim()
   }
   // 退格在行首（非全文开头）：删掉前面的换行符和这一行的记号，把正文并到上一行后面
   if (!forward && sel.head === line.from + mlen && line.number > 1) {
     const marker = markerLen(line.text)
-    view.dispatch({ changes: { from: line.from - 1, to: line.from + marker } })
+    view.dispatch({
+      changes: { from: line.from - 1, to: line.from + marker },
+      // 这一笔就是「回格并行」本身，标记留住提示记录；其余事务在 handleUpdate 里作废它
+      ...(armed ? { annotations: armHeadDelete.of(true) } : {}),
+    })
     return true
   }
   // 行末按删除键：删掉换行符，把下一行并上来，但把下一行的编号/记号摘掉，只留正文
@@ -613,6 +613,9 @@ let lastEmitted = ''
 // 旧文算「这一行原来是不是空的」，再补一次收尾
 let composingDoc = null
 const fromOutside = Annotation.define()
+// 「这一笔是触发提示记录的那次回格」的标记。别的事务一律把提示记录作废——
+// 保证「下一个动作必须是回车（含小键盘换行）」，小键盘数字/粘贴/点别处都不行
+const armHeadDelete = Annotation.define()
 
 function selectionPayload() {
   if (!view) return { anchor: 0, head: 0, from: 0, to: 0, empty: true }
@@ -623,7 +626,12 @@ function selectionPayload() {
 // 收尾的后半段：按 oldDoc/newDoc 算出该收成什么样，不一样就派发回编辑器。
 // anchor.index 和 refused 都拿 view.state 现算——组字那条路没有现成的 update 可用，
 // 只有这两样在两路口径里含义一致
-function applySettled(oldDoc, newDoc, wasBlank) {
+// keepArm：紧跟在「回格触发提示记录」那笔事务之后的内部整理，得带着 armHeadDelete
+// 一起派发，别在 handleUpdate 里把刚记下的「下一个动作必须是回车」作废
+function applySettled(oldDoc, newDoc, wasBlank, keepArm = false) {
+  const arm = keepArm ? armHeadDelete.of(true) : null
+  const fromOutsideAnn = fromOutside.of(true)
+  const anno = arm ? [fromOutsideAnn, arm] : fromOutsideAnn
   const selection = view.state.selection
   const sel = selection.main
   const line = view.state.doc.lineAt(sel.head)
@@ -641,13 +649,13 @@ function applySettled(oldDoc, newDoc, wasBlank) {
     : undefined
   if (target === newDoc) {
     if (effect) {
-      view.dispatch({ effects: effect, annotations: fromOutside.of(true) })
+      view.dispatch({ effects: effect, annotations: anno })
     }
     return
   }
   const changes = diffLines(newDoc, target)
   if (!changes) {
-    view.dispatch({ changes: { from: 0, to: newDoc.length, insert: target }, annotations: fromOutside.of(true), effects: effect })
+    view.dispatch({ changes: { from: 0, to: newDoc.length, insert: target }, annotations: anno, effects: effect })
     return
   }
   const ranges = selection.ranges.map((range) => {
@@ -658,7 +666,7 @@ function applySettled(oldDoc, newDoc, wasBlank) {
   view.dispatch({
     changes,
     selection: EditorSelection.create(ranges, sel.mainIndex),
-    annotations: fromOutside.of(true),
+    annotations: anno,
     effects: effect,
   })
 }
@@ -674,8 +682,9 @@ function settleInView(update) {
   // 整段的最后一行，oldPos 却落在整段的起点（插入的内容整体映射回原处），拿起点那行
   // 的「空」去给终点那行补号，贴进来的最后一行就会莫名多出一个号，而原文里它本来没有
   // （多半是说明、备注，不是作业）。粘贴那一路自己声明不补号，见 pasteText
+  const keepArm = update.transactions.some((tr) => tr.annotation(armHeadDelete))
   const pasted = update.transactions.some((tr) => tr.annotation(pastedFromClipboard))
-  applySettled(oldDoc, newDoc, !pasted && bodyOf(oldLine.text).trim() === '')
+  applySettled(oldDoc, newDoc, !pasted && bodyOf(oldLine.text).trim() === '', keepArm)
 }
 
 // 无论如何，不让光标/选区端点停在隐藏记号里：
@@ -734,6 +743,13 @@ function flushCompositionSettle() {
 }
 
 function handleUpdate(update) {
+  // 任何带 transactions 的 update 都是一次真实动作（键盘、按钮、直接派发）：
+  // 其中没带 armHeadDelete 标记的一律作废提示记录。无 transactions 的 update
+  // 只是 CM 内部的 effect-only 同步，不算动作，不作废
+  const txs = update.transactions
+  if (headDeletePending && txs && txs.length > 0 && !txs.some((tr) => tr.annotation(armHeadDelete))) {
+    headDeletePending = false
+  }
   if (update.view.composing) {
     if (composingDoc === null) composingDoc = update.startState.doc.toString()
   } else if (composingDoc !== null) {
@@ -935,8 +951,10 @@ function handleKeydown(event, view) {
   // 组字本身当普通输入处理（见 handleUpdate），只有「按键→动作」这一层让开
   if (event.isComposing) return false
   if (event.ctrlKey || event.metaKey || event.altKey) return false
-  // 删除键之后没紧接着回车，这笔记录就作废：别的键一来，它就不是「那个动作」了
-  if (event.key !== 'Enter' && event.key !== 'Backspace' && event.key !== 'Delete') {
+  // 回格之后没紧接着回车，这笔记录就作废：别的键一来，它就不是「那个动作」了。
+  // 回格自己的增删记在 deleteAt 里（它按是否仍停在行首重新挂上），
+  // 小键盘的删除按钮也走 deleteAt，不经过这里
+  if (event.key !== 'Enter') {
     headDeletePending = false
   }
   if (event.key === 'Home' && !event.shiftKey) {

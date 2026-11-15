@@ -1,5 +1,5 @@
 <template>
-  <v-toolbar class="no-select" color="surface" elevation="4">
+  <v-toolbar color="surface" elevation="4">
     <v-toolbar-title class="text-h6" :class="isToday ? '' : 'text-yellow'">
       {{ titleText }}的作业
     </v-toolbar-title>
@@ -106,7 +106,7 @@
         </div>
       </template>
     </div>
-    <v-container class="main-window flex-grow-1 no-select bloom-container" fluid>
+    <v-container class="main-window flex-grow-1 bloom-container" fluid>
       <!-- 数据没读完不挂载：先挂一版空板再换数据，会留下旧的「添加作业」退场残影 -->
       <homework-grid
         v-if="state.dataReady"
@@ -286,15 +286,6 @@ export default {
     isToday() {
       return this.state.dateString === this.todayString
     },
-    // 缩小字体：没有作业卡片、或已经到最小，按钮就灰掉
-    canZoomOut() {
-      return !!this.sortedItems.length && this.state.fontSize > FONT_SIZE_MIN
-    },
-    // 放大字体：没有作业卡片、或已经到最大，按钮就灰掉
-    canZoomIn() {
-      return !!this.sortedItems.length && this.state.fontSize < FONT_SIZE_MAX
-    },
-
     // 展示板要不要把「所看的这一天」之后的日子也摆上来。往后看（含今天）要，往回看不要：
     // 过去那块板只呈现那一天自己，后来的作业存了档也不该在那儿冒出来。
     // 拿今天当分界而不是拿所看的这一天，往后翻一天并不等于就能看到后一天的作业
@@ -398,7 +389,6 @@ export default {
         { key: 'screenshot', label: '截图', refs: ['btnScreenshot'] },
         { key: 'date', label: '查看日期', refs: ['btnDatePrev', 'btnDateNext'] },
         { key: 'font', label: '字体大小', refs: ['btnFontOut', 'btnFontIn'] },
-        // { key: 'settings', label: '设置', refs: ['btnSettings'] },
       ]
       const geometry = []
       for (const group of groups) {
@@ -478,8 +468,7 @@ export default {
       if (dateFromUrl) {
         if (/^\d{8}$/.test(dateFromUrl)) {
           const parsed = parseDateString(dateFromUrl)
-          // 13 月、2 月 30 日这种不存在的日子 parseDateString 会顺手进位，
-          // 原先按 Invalid Date 回落到今天；这里用月/日复核一遍，保持原来的兜底
+          // 不存在的日子 parseDateString 会顺手进位，这里用月/日复核一遍，回落到今天
           const month = Number(dateFromUrl.slice(4, 6))
           const day = Number(dateFromUrl.slice(6, 8))
           currentDate =
@@ -520,7 +509,7 @@ export default {
         this.storedDates.add(dateString)
         boardData = { homework: response.data.homework || response.data || {} }
       }
-      // 旧版数组格式：内容认不出来，别记在册——不然会被当成空记录删掉
+      // 旧版数组格式：内容认不出来，不记在册，免得被当成空记录删掉
 
       const [otherDays, subjects] = await Promise.all([
         this.readOtherDays(dateString),

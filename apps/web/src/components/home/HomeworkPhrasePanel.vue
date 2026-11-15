@@ -45,7 +45,7 @@ export default {
       default: () => [],
     },
   },
-  emits: ['tap', 'next-line'],
+  emits: ['tap'],
   methods: {
     chipLabel,
     // 该亮的按钮垫一层，当选中。不是强调色——拿主题的文字色垫一层，深浅色都跟得住。
@@ -65,7 +65,7 @@ export default {
 
 <style scoped>
 /* 推荐面板：收在左栏里、文本框正下方，只撑满文本框那一列（右边缘对齐文本框的右边），
-   不再横铺到小键盘下面去。
+   不铺到小键盘下面去。
    高度写死，编辑框就不会被面板顶得上下跳——三层词表轮着上，
    每一层有几行按钮还不一样，不写死的话打字时编辑框会跟着上下跳。
    三行词（一行 chip 32px 加 ma-1 的 4px，上下共 40px）+ 两个 2px 的间隙，
@@ -121,18 +121,6 @@ export default {
    空间不够时也不许压缩词：整行的收缩量全给后缀，让它截成省略号 */
 .phrase-row-affix .phrase-chips {
   flex: 0 0 auto;
-}
-
-/* 「正面/反面」后头那个换行按钮。词条是补字、这个是断句，所以配色上挑明：
-   primary + flat，一眼就看出不是往正文里加字的。
-   高度照词条那个 32px，这一行才跟别行一样高（词条是 32 + ma-1 的 4）；
-   字号也照词条——v-btn 按 size="small" 压到 0.75rem，比 chip 的 0.875rem 小一号，
-   并排摆着大小不齐。圆角走 rounded="pill"（9999px，两头圆），
-   别用 rounded="circle"：那个是 50%，长短不一的按钮上就成了椭圆 */
-.phrase-newline {
-  min-height: 32px;
-  padding: 0 12px;
-  font-size: 0.875rem;
 }
 
 /* 「作为」「的作业」这类固定文字，不是按钮。面板换层时它们时有时无，

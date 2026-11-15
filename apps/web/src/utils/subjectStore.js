@@ -26,8 +26,8 @@ export async function readSubjects() {
 }
 
 // 只要清单本身：没存过、读失败都回默认清单（首页首次启动走这条）。
-// 传了 fallback 就改回 fallback——首页翻日期会反复调用，读失败不该把已经读到的
-// 配置重置成默认清单（和原先「读失败就不赋值」的行为一致）
+// 首页翻日期会反复调用；传了 fallback 就回落到 fallback——读失败不该把
+// 已经读到的配置重置成默认清单
 export async function loadSubjects(fallback) {
   const { subjects, status } = await readSubjects()
   if (status === 'ok') return subjects

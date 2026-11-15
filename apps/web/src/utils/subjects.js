@@ -1,11 +1,8 @@
 // 科目清单的默认取值与规整。
-// 默认清单原先在 pages/index.vue 与 SubjectManagementCard.vue 各抄了一份，
-// 科目带上附加属性后两份很容易走偏，统一放这里。
-
 // 附加属性：
 // - extraSubjects：附加科目名称。可以把作业记到本卡片下的附加科目里，
 //   写法就是正文里的一行「# 附加科目名的作业」。
-export const DEFAULT_SUBJECTS = [
+const DEFAULT_SUBJECTS = [
   { name: '语文', order: 0 },
   { name: '数学', order: 1 },
   { name: '英语', order: 2 },
@@ -20,7 +17,7 @@ export const DEFAULT_SUBJECTS = [
 
 // 规整单个科目：补齐附加属性，附加科目名去空白、去空串、去重。
 // 存档里的科目可能来自旧版本配置，字段缺失一律按默认值补上
-export function normalizeSubject(subject, index = 0) {
+function normalizeSubject(subject, index = 0) {
   const extra = Array.isArray(subject?.extraSubjects) ? subject.extraSubjects : []
   return {
     name: subject?.name ?? '',

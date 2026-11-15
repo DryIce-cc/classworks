@@ -34,9 +34,8 @@
           <div class="hw-editor-col flex-grow-1">
             <!-- 日期小标题 + 切换日期的按钮；没有下限，一直能往前翻，只在已经离开今天时给「回到今天」 -->
             <div class="date-caption">
-              <!-- 平时就是原来那行灰字（Vuetify 的 text-medium-emphasis，和原来的
-                   opacity:.6 是一个意思）。只要看的不是今天就染黄，位置、字号、行高一个字都没动。
-                   条件和「回到今天」那个按钮同源，都看当前这一天是不是今天 -->
+              <!-- 平时是 text-medium-emphasis 那档灰字。只要看的不是今天就染黄，
+                   位置、字号、行高一个字都没动。条件和「回到今天」那个按钮同源 -->
               <span class="day-label" :class="canGoToday ? 'text-yellow' : 'text-medium-emphasis'">{{ dayName }}的作业</span>
               <v-spacer />
               <!-- 只在已经离开今天时摆出来。淡入淡出走通用那套 -->
@@ -135,7 +134,7 @@
 
             <!-- 推荐面板：就在左栏里、文本框正下方，和文本框同宽，不再横铺到右边键位下面。
                  固定高度（.phrase-panel 写死了），写字时编辑框不会上下跳 -->
-            <homework-phrase-panel :rows="panel" @tap="tapChip" @next-line="startNextItem" />
+            <homework-phrase-panel :rows="panel" @tap="tapChip" />
 
           </div>
 
@@ -150,18 +149,16 @@
             :caret-at-line-start="caretAtLineStart"
             @insert="insertAtCursor"
             @paste="pasteFromClipboard"
-            @paste-and-complete="pasteAndComplete"
             @next-line="startNextItem"
             @toggle-heading="toggleHeading"
             @hold-start="startHoldRepeat"
-            @hold-stop="stopHoldRepeat"
           />
         </div>
       </v-card-text>
     </v-card>
 
     <!-- 行指示箭头：浮在卡片之上（绝对定位、不占卡片排版），允许跨出卡片边界；
-         尖端到目标行的距离和原先占位列版时保持一致 -->
+         尖端到目标行的距离写死 -->
     <div
       ref="arrowCol"
       class="homework-arrow-col"
@@ -244,7 +241,7 @@ import dataProvider from '@/utils/dataProvider'
 import { dayDataKey } from '@/utils/storageKeys'
 import { getSetting, setSetting, watchSettings } from '@/utils/settings'
 import { formatDayName, parseDateString, shiftDateString, toDateString } from '@/utils/date'
-import { BOTTOM_KEYS, chipLabel, contextKeys, hasContent, hints, panelRows } from '@/utils/homeworkPanel'
+import { BOTTOM_KEYS, chipLabel, contextKeys, hints, panelRows } from '@/utils/homeworkPanel'
 import {
   assembleDayContent,
   findDayBlockEnd,
@@ -278,6 +275,7 @@ import {
   splitContent,
 } from '@/utils/homeworkList'
 import {
+  dropHeadingLine,
   headingAbove,
   headingAboveStart,
   headingBlockSize,
@@ -286,6 +284,7 @@ import {
   ownerAt,
   tidyBlankLines,
 } from '@/utils/homeworkText'
+import { cssTimeToMs } from '@/utils/css'
 
 // 点在这些元素上（或紧贴着它们）都不算「点空白」，别关面板。
 // 里面不能出现 .v-overlay__content：它是对话框自己的内容容器，整张卡片都在它里面。
@@ -334,36 +333,8 @@ const DIALOG_BASE_WIDTH = 700
 // 卡片上按下去时，命中这些就不动焦点——它们各自有正经的焦点行为（编辑区要留着
 // 选区，日期浮层要留着给键盘用）。落在这份名单以外的地方按下去只是「按了个空白」，
 // 一律把默认行为掐掉：焦点就不离开编辑器，选区自然也不会丢。
-// 有了这个，卡片上的 mousedown 处理就够了，不再需要全局监听 + 抬手抢焦点那一套
+// 有了这个，卡片上的 mousedown 处理就够了
 const FOCUS_KEEP_SELECTOR = '.cm-content, input, textarea, .v-btn, .v-chip, [role="button"]'
-
-// 从 ownerStart 起删掉一整行。标题没了，它下面那段正文就露出来了——
-// 上面要是还有个小标题，得空一行隔开，不然这段会被顺手收进那个标题里；
-// 上面本来就是空的、或者本来就是正文，就不用隔（省一个没意义的空行）。
-// 返回新正文，和并起来以后第一行的起始位置（放光标用）
-function dropHeadingLine(content, ownerStart) {
-  const ownerEnd = content.indexOf('\n', ownerStart)
-  const end = ownerEnd < 0 ? content.length : ownerEnd
-  const after = end < content.length ? end + 1 : content.length
-  const head = content.slice(0, ownerStart).replace(/\n+$/, '')
-  const rest = content.slice(after).replace(/^\n+/, '')
-  // 标题删掉以后那段正文归谁管？要拿「删掉之后」的正文去问——在原文里问的话，
-  // 问出来的正是那个正要删的标题自己，会误判成「归某个小标题管」
-  const probe = head ? head + '\n' + rest : rest
-  const governed = !!headingAbove(probe, head ? head.length + 1 : 0)
-  const gap = !head ? '' : governed ? '\n\n' : '\n'
-  return { text: tidyBlankLines(head + gap + rest), caretAt: (head + gap).length }
-}
-
-// 读 CSS 变量里的时间值。注意压缩后的 CSS 会把 280ms 写成 .28s，
-// parseFloat 只拿到 0.28，交给 WAAPI 就是 0.28ms——线上看起来整段动画都不动了
-function cssTimeToMs(value, fallback) {
-  const match = /^(\d*\.?\d+)(ms|s)$/.exec(String(value || '').trim())
-  if (!match) return fallback
-  const n = parseFloat(match[1])
-  if (!Number.isFinite(n) || n <= 0) return fallback
-  return match[2] === 's' ? n * 1000 : n
-}
 
 export default {
   name: 'HomeworkEditDialog',
@@ -511,7 +482,6 @@ export default {
     document.removeEventListener('keydown', this.handleKeydown, true)
     window.removeEventListener('beforeunload', this.handleBeforeUnload)
     if (this.unwatchSettings) this.unwatchSettings()
-    this.stopHoldRepeat()
   },
   computed: {
     // 对话框的原始宽度。缩放不再改它——改宽度只是横向压扁：正文重新折行、
@@ -1382,7 +1352,7 @@ export default {
       const col = this.$refs.arrowCol
       const editor = this.getEditor()
       if (!col || !editor || !editor.getLineRect) return
-      // 没有提示就不摆箭头——原来那版「始终跟着光标」只是占位 demo
+      // 没有提示就不摆箭头
       if (!this.coach) {
         this.arrowVisible = false
         return
@@ -1468,13 +1438,11 @@ export default {
       this.content = value ?? ''
       this.updateCurrentLine()
     },
-    // 选区变了就刷当前行／面板。编辑器自己盯着选区，拖选中途、键盘扩选、
-    // 原生工具改的选区都能收到。以前另有一条 document 上的 selectionchange
-    // 兜底（页面上任何选区都触发它，还得自己筛），现在只剩这一路
+    // 选区变了就刷当前行／面板。拖选中途、键盘扩选、原生工具改的选区编辑器都收得到。
     onEditorSelection() {
       this.updateCurrentLine()
     },
-    // 编辑器报上来的两条提示：删除键按在序号行行首之后又回车（number）、
+    // 编辑器报上来的两条提示：回格按在序号行行首之后又回车（number）、
     // 智能粘贴把首行整理成了 # 行（paste）。等这一拍落定再挂，
     // 免得被随后那笔补号/重排当成「又改了正文」当场收掉
     onEditorCoach(payload) {
@@ -1501,8 +1469,7 @@ export default {
     // 卡片上按空白不抢焦点。浏览器把焦点搬走是在 mousedown 的默认行为里，
     // 在这里掐掉就行：焦点一直留在编辑器上，选区也就不会丢。
     // 命中的是真控件就放行——按钮要能按、日期浮层要能收键盘。
-    // 以前是靠 document 上那两路全局监听（selectionchange 兜选区、pointerup 抢焦点）
-    // 拼出来的，现在这两件都由编辑器自己的 selection-change 和这一处 preventDefault 负责
+    // 选区由编辑器自己的 selection-change 管，这里只管焦点
     holdFocus(event) {
       if (!this.dialogVisible) return
       if (event.target?.closest?.(FOCUS_KEEP_SELECTOR)) return
@@ -1843,9 +1810,7 @@ export default {
         return
       }
       const before = this.listMap
-      const at = row?.endsLine
-        ? this.currentLineEnd
-        : sel0.head
+      const at = sel0.head
       const typed = this.typedPrefix(this.content.slice(this.currentLineStart, at), word)
       const rest = typed ? word.slice(typed.length) : word
       // comma 那一排（收尾建议）是在已有内容后面接一句，所以先补一个逗号隔开。
@@ -1855,12 +1820,7 @@ export default {
       const tail = at > 0 ? this.content[at - 1] : ''
       const wantsComma = chip?.comma !== false
       const needsComma = wantsComma && !!row?.comma && !typed && !!tail && !/^[,，\n]$/.test(tail)
-      const insert = this.spaceAfterBareMarker(
-        at,
-        (needsComma ? '，' : '') + rest + (row?.endsLine ? '\n' : ''),
-      )
-      // 自动换行是替用户做了一件事，说一声，不然光标莫名其妙跳到下一行
-      if (row?.endsLine) this.$message.success('已换行', '这一条收尾了，接着写下一条')
+      const insert = this.spaceAfterBareMarker(at, (needsComma ? '，' : '') + rest)
       this.content = this.content.slice(0, at) + insert + this.content.slice(at)
       // 这一行刚由空变成有字：把编号补上。少了这一步，点一下建议词就只有正文、
       // 没有号——和打字时补号是同一个规矩（见编辑器收尾里的 anchor 那一段）
@@ -2053,10 +2013,9 @@ export default {
       editor.keyBackspace()
     },
     // 按住删除键（也是轻点一下的那一下）：按下就删一个，然后按 Windows 的默认
-    // 延迟和重复速度连着删。整条路只有这一个入口——再挂一份 @click 的话轻点
+    // 延迟和重复速度连着删（见 HOLD_REPEAT_DELAY / HOLD_REPEAT_INTERVAL）。
+    // 整条路只有这一个入口——再挂一份 @click 的话轻点
     // 会删两次（pointerdown 删一个、click 再删一个）
-    // 自己管这个计时，不交给 v-repeat-click——那个指令的默认 delay/speed
-    // 跟 Windows 对不上，按住一下会删得比系统快一大截
     startHoldRepeat() {
       this.stopHoldRepeat()
       this.deleteAtCursor()
@@ -2084,17 +2043,6 @@ export default {
     async pasteFromClipboard() {
       try {
         await this.pasteClipboard()
-      } catch (error) {
-        console.error('Failed to read clipboard:', error)
-      }
-    },
-    // 从剪贴板粘贴并直接保存关闭。
-    // 关闭走 handleClose，别自己 emit：本次编辑可能改到多天（比如翻到另一天改过），
-    // 那些草稿也在 handleClose 的保存范围里，只交回今天会把别的改动丢掉
-    async pasteAndComplete() {
-      try {
-        await this.pasteClipboard()
-        this.handleClose()
       } catch (error) {
         console.error('Failed to read clipboard:', error)
       }
@@ -2137,7 +2085,7 @@ export default {
   pointer-events: none;
 
   color: rgba(255, 255, 255, 0.56);
-  /* 字压在卡片上时也读得清；比原来的整块黑色虚影轻得多 */
+  /* 字压在卡片上时也读得清，只留一道淡影 */
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
 
   /* 它有自己的节奏：面板展开/收起时不露面，等动画结束才淡进来，
@@ -2315,7 +2263,7 @@ export default {
   opacity: 0;
 }
 
-/* 文字渐显比原来提前；上文字先出、下文字晚一点点 */
+/* 文字渐显提前；上文字先出、下文字晚一点点 */
 .homework-arrow.play .homework-arrow-fade-top {
   animation: hwArrowHintFade 0.5s ease 0.2s forwards;
 }

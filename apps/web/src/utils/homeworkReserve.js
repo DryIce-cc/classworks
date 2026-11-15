@@ -2,8 +2,6 @@
 // 也管小标题行开头那一截（# 和它后面那个空格，见 parseHeadingLine）——
 // 日期和标题名都从这里切出来，编辑框和展示板两边都拿它上色
 // 只认「# 哪天」这一层，不碰选区和面板
-// （原 homeworkPhrases.js 拆分出来，函数体原样搬运）
-
 import { WEEKDAY_CHARS, parseDateString, shiftDateString } from './date'
 import { isBodyLine, isHeadingLine, sectionEnd, splitLines } from './homeworkText'
 
@@ -26,8 +24,7 @@ const DAY_TAIL = '[ 　]?的?[ 　]?[：:]?[ 　]?'
 const DAY_ONLY = DAY_PATTERN + '[ 　]?[：:]?[ 　]?'
 
 // 小标题行开头那一截：缩进 + # + 最多一个空格。
-// 曾经这里还认一段六位十六进制的染色代码（#3FCC00 通知），那个功能已经去掉了，
-// 现在 # 后面那几个字母就是标题名的一部分，不再当颜色
+// # 后面跟着的字母就是标题名的一部分
 export const HEADING_PREFIX = /^[ \t]*#[ \t　]?/
 
 // 这一行是不是「某一天」的小标题：# 开头，剥掉标记以后
@@ -212,8 +209,8 @@ export function parseHeadingLine(line) {
 //   「的」后面是「作业」或「作业：」→ 普通预定，搬完把标记行删掉
 //   「的」后面是别的（当作小标题）→ 搬过去后在那天写成「#标题」+ 内容
 //   「的」和「：」后面什么都没有 → 也是预定，只是不给它起目标标题
-// 带小标题的预定（# 明天的通知）照样是标记：# 后面那一截在
-// 不然这一节的内容就不跟着搬，会留在原来那天
+// 带小标题的预定（# 明天的通知）照样是标记，只是不给它起目标标题——
+// 这一行是标题行，下面那节内容得跟着它一起搬，不然就留在原来那天了
 export function parseReserveLine(line) {
   const head = parseHeadingLine(line)
   if (!head || !head.word) return null

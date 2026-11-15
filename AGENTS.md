@@ -18,7 +18,7 @@
 
 ### 任务定位表
 - 首页布局、工具栏、日期切换：`apps/web/src/pages/index.vue`、`apps/web/src/styles/index.scss`
-- 作业卡片分列、卡片内容、截图：`apps/web/src/components/home/HomeworkGrid.vue`、`apps/web/src/utils/masonry.js`
+- 作业卡片分列、卡片内容、截图：`apps/web/src/components/home/HomeworkGrid.vue`、`apps/web/src/utils/masonry/`（layout.js 求解、measure.js 测量）
 - 编辑弹窗、日期翻页、点空白关闭：`apps/web/src/components/HomeworkEditDialog.vue`
 - 正文编辑、编号、光标、粘贴：`apps/web/src/components/HomeworkEditor.vue`
 - 数据读写 / 日期 / 科目 / 设置：`apps/web/src/utils/` 下对应文件

@@ -124,7 +124,6 @@ export function ghostNumber(texts, numbers, index) {
 //   0   → 还没编号、等着补：补一个，接同一段里上一个有编号的行往下编
 //   正数 → 已经有号了（敲的 `3.`，或者回车时挂上的），一个字不动
 // 只认「刚变有字」这一下：已经有字的行被继续编辑，编号不因为「动了它」而变。
-// 早先这里是每次输入都补，用户主动去掉的号一进去编辑又冒出来。
 // 「这一行不要号」由编辑器的 refusedField 记着（那个状态不进正文），所以这里没有 -1 这一档
 export function commitBlank(texts, numbers, index) {
   if (index < 0 || index >= texts.length) return

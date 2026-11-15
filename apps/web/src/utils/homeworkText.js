@@ -1,7 +1,5 @@
 // 作业正文的行模型：分行、行号换算、小标题归属、空行整理。
 // 纯文本层，不懂日期和面板——上面三层（预定 / 改日期 / 面板）都从这里拿行
-// （原 homeworkPhrases.js 拆分出来，函数体原样搬运）
-
 // 位置 pos 所在的那一行，正被哪个小标题管着，返回那个标题行的起始位置。
 // 空行断开归属，所以一个标题只管到它下面第一个空行为止；上面没有就返回 -1。
 // 要改这个标题的时候得知道它在哪儿，所以这里给位置，headingAbove 拿它取文字
@@ -120,4 +118,22 @@ export function tidyBlankLines(text) {
   while (out.length && out[out.length - 1].trim() === '') out.pop()
   if (out.length) out.push('')
   return out.join('\n')
+}
+
+// 从 ownerStart 起删掉一整行。标题没了，它下面那段正文就露出来了——
+// 上面要是还有个小标题，得空一行隔开，不然这段会被顺手收进那个标题里；
+// 上面本来就是空的、或者本来就是正文，就不用隔（省一个没意义的空行）。
+// 返回新正文，和并起来以后第一行的起始位置（放光标用）
+export function dropHeadingLine(content, ownerStart) {
+  const ownerEnd = content.indexOf('\n', ownerStart)
+  const end = ownerEnd < 0 ? content.length : ownerEnd
+  const after = end < content.length ? end + 1 : content.length
+  const head = content.slice(0, ownerStart).replace(/\n+$/, '')
+  const rest = content.slice(after).replace(/^\n+/, '')
+  // 标题删掉以后那段正文归谁管？要拿「删掉之后」的正文去问——在原文里问的话，
+  // 问出来的正是那个正要删的标题自己，会误判成「归某个小标题管」
+  const probe = head ? head + '\n' + rest : rest
+  const governed = !!headingAbove(probe, head ? head.length + 1 : 0)
+  const gap = !head ? '' : governed ? '\n\n' : '\n'
+  return { text: tidyBlankLines(head + gap + rest), caretAt: (head + gap).length }
 }

@@ -15,7 +15,7 @@ export const COLUMN_GAP = 10
 export const ROW_GAP = 11
 
 // 列数分档：宽度达到 minWidth 就用对应的列数，都不满足就是单列
-export const COLUMN_BREAKPOINTS = [
+const COLUMN_BREAKPOINTS = [
   { minWidth: 1440, columns: 4 },
   { minWidth: 1024, columns: 3 },
   { minWidth: 600, columns: 2 },
@@ -24,7 +24,7 @@ export const COLUMN_BREAKPOINTS = [
 export const MAX_SPAN = 2
 // 跨列门槛：自然宽要达到目标跨列总宽的 80% 才允许跨。
 // 太窄的卡硬跨会变成一条宽扁横条，右侧一片空白，还容易在邻列上方留洞
-export const SPAN_WIDTH_FILL = 0.8
+const SPAN_WIDTH_FILL = 0.8
 // 跨列至少要省下这么多高度才值得（占单列高度的比例）：只少折一行也跨，
 // 会多占一列宽度却看不出紧凑，反而浪费横向空间
 const SPAN_MIN_SAVE = 0.06
@@ -61,7 +61,7 @@ export function spanWidth(span, W, C, gap = COLUMN_GAP) {
 // 卡片比视口列数少、排成一行时每张卡占几列：自然宽向上取整到整列，
 // 从左到右分配，每张都先给后面的卡留 1 列（卡数一定小于列数，所以留得下）。
 // 这样窄卡就只占 1 列、宽卡按需多跨几列，不再把整行均分成 n 份
-export function rowSpans(naturalWidths, W, C, gap = COLUMN_GAP) {
+function rowSpans(naturalWidths, W, C, gap = COLUMN_GAP) {
   const n = naturalWidths.length
   const spans = new Array(n)
   const colW = columnWidth(W, C, gap)
@@ -82,14 +82,6 @@ export function rowSpans(naturalWidths, W, C, gap = COLUMN_GAP) {
 export function rowWidths(naturalWidths, W, C, gap = COLUMN_GAP) {
   return rowSpans(naturalWidths, W, C, gap).map(function (span) {
     return spanWidth(span, W, C, gap)
-  })
-}
-
-// 让出一轮事件循环即可：用 setTimeout(0) 而不是 requestIdleCallback，
-// 后者在输入繁忙时可能被拖到 timeout，反而让实时预览迟迟不更新。
-function yieldToIdle() {
-  return new Promise(function (resolve) {
-    setTimeout(resolve, 0)
   })
 }
 
@@ -391,7 +383,6 @@ function greedyChain(ctx, allowSpan) {
   return prev
 }
 
-
 // heights: [{ heights: Float64Array(C+1), naturalWidth: number }]，与卡片顺序一致；
 // naturalWidths: 每张卡的自然宽（用于判断能不能跨列）。
 export function buildMasonryLayout(options) {
@@ -561,168 +552,4 @@ function spanLateChain(ctx, k) {
     prev = { prev: prev, card: i, col: c, span: span, y: y }
   }
   return prev
-}
-
-// 在隐藏容器里量每张卡：自然行宽（不折行需要多宽）+ 每个跨列数下的高度。
-// cardElements 必须与 heights 的顺序一致。
-export function measureCards(cardElements, W, options = {}) {
-  const C = options.columns || columnsForWidth(W)
-  const maxSpan = Math.min(C, MAX_SPAN)
-  const gap = options.gap ?? COLUMN_GAP
-  const parent = options.parent || document.body
-  if (!parent) return null
-
-  const holder = document.createElement('div')
-  holder.style.cssText =
-    'position:absolute;left:-100000px;top:0;visibility:hidden;pointer-events:none;width:0;height:0;overflow:hidden;'
-  parent.appendChild(holder)
-
-  const entries = []
-  try {
-    // 先把所有克隆都挂上、统一设成 max-content，再一次性读自然宽。
-    for (const card of cardElements) {
-      if (!card) {
-        entries.push(null)
-        continue
-      }
-      const clone = card.cloneNode(true)
-      clone.style.height = 'auto'
-      clone.style.width = 'max-content'
-      clone.style.maxWidth = 'none'
-      clone.style.boxSizing = 'border-box'
-      const nowrapNodes = []
-      clone.querySelectorAll('.hw-line, .hw-card-title, .segment-label, .label-name').forEach(function (node) {
-        nowrapNodes.push([node, node.style.whiteSpace])
-        node.style.whiteSpace = 'pre'
-      })
-      holder.appendChild(clone)
-      entries.push({ clone: clone, nowrapNodes: nowrapNodes, heights: new Float64Array(maxSpan + 1) })
-    }
-
-    // 同一帧里所有 clone 都是 max-content：一次布局就能量完全部自然宽
-    for (const entry of entries) {
-      if (!entry) continue
-      // 向上取整：offsetWidth 是取整值，差半像素就会把最后一个字挤到下一行
-      let naturalWidth = Math.min(W, Math.ceil(entry.clone.getBoundingClientRect().width))
-      if (!Number.isFinite(naturalWidth) || naturalWidth <= 0) naturalWidth = W
-      entry.naturalWidth = Math.max(120, naturalWidth)
-      for (const [node, original] of entry.nowrapNodes) node.style.whiteSpace = original
-    }
-
-    // 各卡宽度不同时（少卡一行）按各自宽度量高
-    const widths = options.widths
-    if (widths) {
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i]
-        if (entry) entry.clone.style.width = widths[i] + 'px'
-      }
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i]
-        if (entry) entry.heights[1] = entry.clone.offsetHeight
-      }
-    } else {
-      for (let s = 1; s <= maxSpan; s++) {
-        const width = spanWidth(s, W, C, gap) + 'px'
-        for (const entry of entries) {
-          if (entry) entry.clone.style.width = width
-        }
-        // 第一次 offsetHeight 触发一次布局，同一 s 下其余读数不再触发布局
-        for (const entry of entries) {
-          if (entry) entry.heights[s] = entry.clone.offsetHeight
-        }
-      }
-    }
-
-    return entries.map(function (entry) {
-      if (!entry) return null
-      return { heights: entry.heights, naturalWidth: entry.naturalWidth }
-    })
-  } finally {
-    holder.remove()
-  }
-}
-
-// measureCards 的异步版：每量一个跨列宽度就让出一次主线程。
-// 编辑时它会慢一点，但不会占着输入/预览的主线程；调用方用 shouldCancel 丢弃过期结果。
-export async function measureCardsAsync(cardElements, W, options = {}, hooks = {}) {
-  const C = options.columns || columnsForWidth(W)
-  const maxSpan = Math.min(C, MAX_SPAN)
-  const gap = options.gap ?? COLUMN_GAP
-  const parent = options.parent || document.body
-  if (!parent) return null
-
-  const holder = document.createElement('div')
-  holder.style.cssText =
-    'position:absolute;left:-100000px;top:0;visibility:hidden;pointer-events:none;width:0;height:0;overflow:hidden;'
-  parent.appendChild(holder)
-
-  const entries = []
-  try {
-    if (hooks.shouldCancel && hooks.shouldCancel()) return null
-
-    for (const card of cardElements) {
-      if (!card) {
-        entries.push(null)
-        continue
-      }
-      const clone = card.cloneNode(true)
-      clone.style.height = 'auto'
-      clone.style.width = 'max-content'
-      clone.style.maxWidth = 'none'
-      clone.style.boxSizing = 'border-box'
-      const nowrapNodes = []
-      clone.querySelectorAll('.hw-line, .hw-card-title, .segment-label, .label-name').forEach(function (node) {
-        nowrapNodes.push([node, node.style.whiteSpace])
-        node.style.whiteSpace = 'pre'
-      })
-      holder.appendChild(clone)
-      entries.push({ clone: clone, nowrapNodes: nowrapNodes, heights: new Float64Array(maxSpan + 1) })
-    }
-
-    for (const entry of entries) {
-      if (!entry) continue
-      // 向上取整：offsetWidth 是取整值，差半像素就会把最后一个字挤到下一行
-      let naturalWidth = Math.min(W, Math.ceil(entry.clone.getBoundingClientRect().width))
-      if (!Number.isFinite(naturalWidth) || naturalWidth <= 0) naturalWidth = W
-      entry.naturalWidth = Math.max(120, naturalWidth)
-      for (const [node, original] of entry.nowrapNodes) node.style.whiteSpace = original
-    }
-
-    await yieldToIdle()
-    if (hooks.shouldCancel && hooks.shouldCancel()) return null
-
-    // 每张卡宽度不同时（居中一行），各自按自己的宽度量高
-    const widths = options.widths
-    if (widths) {
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i]
-        if (entry) entry.clone.style.width = widths[i] + 'px'
-      }
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i]
-        if (entry) entry.heights[1] = entry.clone.offsetHeight
-      }
-    } else {
-      for (let s = 1; s <= maxSpan; s++) {
-        const width = spanWidth(s, W, C, gap) + 'px'
-        for (const entry of entries) {
-          if (entry) entry.clone.style.width = width
-        }
-        for (const entry of entries) {
-          if (entry) entry.heights[s] = entry.clone.offsetHeight
-        }
-        if (s < maxSpan) {
-          await yieldToIdle()
-          if (hooks.shouldCancel && hooks.shouldCancel()) return null
-        }
-      }
-    }
-
-    return entries.map(function (entry) {
-      if (!entry) return null
-      return { heights: entry.heights, naturalWidth: entry.naturalWidth }
-    })
-  } finally {
-    holder.remove()
-  }
 }

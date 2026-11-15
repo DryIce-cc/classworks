@@ -1,16 +1,9 @@
-/**
- * router/index.js
- *
- * Automatic routes for `./src/pages/*.vue`
- */
-
-// Composables
 import { createRouter, createWebHistory } from 'vue-router/auto'
 import { setupLayouts } from 'virtual:generated-layouts'
 import { routes } from 'vue-router/auto-routes'
 
 const router = createRouter({
-  // 根目录部署，history 模式干净 URL（/settings），不再用 hash
+  // 根目录部署，history 模式干净 URL（/settings）
   history: createWebHistory(import.meta.env.BASE_URL),
   // 兜底：认不出来的地址一律回首页，不给 404 页面。
   // 这类地址多半是旧书签或手敲错的一截（GitHub Pages 会拿 404.html 顶上，
@@ -23,7 +16,6 @@ const router = createRouter({
 router.onError((err, to) => {
   if (err?.message?.includes?.('Failed to fetch dynamically imported module')) {
     if (!localStorage.getItem('vuetify:dynamic-reload')) {
-      console.log('Reloading page to fix dynamic import error')
       localStorage.setItem('vuetify:dynamic-reload', 'true')
       location.assign(to.fullPath)
     } else {

@@ -218,7 +218,6 @@ export default {
         this.$message.warning('科目存档格式不对', '已改用默认配置')
       } else if (status !== 'ok') {
         // 没存过（首次进来）和读失败都按默认清单走
-        // this.$message.info('使用默认配置')
       }
       this.subjects = toViewSubjects(subjects)
       this.extraDrafts = {}

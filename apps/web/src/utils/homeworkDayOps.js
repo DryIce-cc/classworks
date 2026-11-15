@@ -1,7 +1,5 @@
 // 改日期操作：单行摘出、多选改日期、并入已有小节。
 // 都是正文变换（进正文、出新正文），不碰面板和存盘
-// （原 homeworkPhrases.js 拆分出来，函数体原样搬运）
-
 import {
   headingAbove,
   headingAboveStart,

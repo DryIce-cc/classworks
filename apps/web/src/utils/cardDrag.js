@@ -2,12 +2,12 @@
 // 指针事件怎么起、怎么收、什么时候换位置，留在组件的编排里。
 
 // 值到 [start, start + size) 这一段的距离，落在段内就是 0
-export function bandDistance(value, start, size) {
+function bandDistance(value, start, size) {
   return value < start ? start - value : value > start + size ? value - (start + size) : 0
 }
 
 // 就近取一个分段，返回它的 start。指针落在两段之间的空隙里时也不会在两者间反复横跳
-export function nearestBand(value, bands) {
+function nearestBand(value, bands) {
   let best = bands[0].start
   let bestDistance = Infinity
   for (const band of bands) {
@@ -21,8 +21,6 @@ export function nearestBand(value, bands) {
 
 // 命中测试：把指针落到网格的哪一格（第几行、第几列），这一格在数组里就是唯一的一个
 // 下标，于是无论指针怎么在格子里抖，答案都只有一个，位置就不会来回跳。
-// 早先的写法是「就近认一张卡片」，行与行之间的空隙里，上一张算出「插它后面」、
-// 下一张算出「插它前面」，两个下标差着一整段，指针一晃位置就被来回甩。
 //
 // 入参：
 //   x / y 指针坐标，相对网格左上角

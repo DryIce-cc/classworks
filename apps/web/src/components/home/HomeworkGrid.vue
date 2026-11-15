@@ -941,7 +941,7 @@ export default {
       if (token != null && token !== this._layoutToken) return false
 
       // 卡片不够一屏列数时不要再拉宽撑满：每张取 max(自然宽, 视口列宽)，
-      // 一行左对齐；放不下才退回等分列宽（即原来的分列求解）
+      // 一行左对齐；放不下才退回等分列宽（走分列求解）
       let chosen = null
       // 少卡时的一行布局：宽度由内容决定，快速缩放要按自然宽算，不能按比例拉满
       let rowMode = false
@@ -1252,7 +1252,7 @@ export default {
 .hw-card {
   --hw-gap: 6px;
   /* 跨列卡上方的洞摊到的额外高度，全部落在卡片底部的内边距里，
-     不塞进卡片之间的间距（间距固定 11px，见 masonry.js ROW_GAP） */
+     不塞进卡片之间的间距（间距固定 11px，见 utils/masonry ROW_GAP） */
   padding-bottom: var(--hw-stretch, 0px);
   /* 自己给手型光标，不用 Vuetify 的 .cursor-pointer */
   cursor: pointer;
