@@ -16,12 +16,12 @@ import {
   joinedValue,
   parseStorage,
 } from '@/components/editor/lineState'
-import { editorCtx, fromOutside } from '@/components/editor/context'
+import { createEditorCtx, fromOutside } from '@/components/editor/context'
 import { handleUpdate, flushCompositionSettle, selectionPayload } from '@/components/editor/settle'
-import { decorationPlugin, cellFor, getOtherDayBlocks } from '@/components/editor/decorations'
+import { createDecorationPlugin, cellFor, getOtherDayBlocks as getOtherDayBlocksOf } from '@/components/editor/decorations'
 import { handleKeydown, enterAt, deleteAt } from '@/components/editor/keyboard'
 import { toggleLineAt } from '@/components/editor/lineToggle'
-import { clipboardFromSelection, pasteText, pasteFromClipboardEvent } from '@/components/editor/clipboard'
+import { clipboardFromSelection, pasteText as pasteTextOf, pasteFromClipboardEvent } from '@/components/editor/clipboard'
 
 const props = defineProps({
   // 存储文本（含「N. 」编号、「#」标题记号）
@@ -31,12 +31,15 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue', 'selection-change', 'coach'])
 
+// 实例级上下文：每份编辑框一份，互不干扰（多日编辑框栈阶段依赖）
+const ctx = createEditorCtx()
+
 const host = ref(null)
 let view = null
 
-editorCtx.emit = emit
-editorCtx.ownDate = props.ownDate
-watch(() => props.ownDate, (value) => { editorCtx.ownDate = value })
+ctx.emit = emit
+ctx.ownDate = props.ownDate
+watch(() => props.ownDate, (value) => { ctx.ownDate = value })
 
 onMounted(() => {
   const parsed = parseStorage(props.modelValue ?? '')
@@ -48,20 +51,20 @@ onMounted(() => {
         keymap.of([...defaultKeymap, ...historyKeymap]),
         Prec.high(
           EditorView.domEventHandlers({
-            keydown: handleKeydown,
+            keydown: (event, view) => handleKeydown(ctx, event, view),
             compositionend: () => {
-              setTimeout(flushCompositionSettle, 0)
+              setTimeout(() => flushCompositionSettle(ctx), 0)
             },
-            paste: pasteFromClipboardEvent,
+            paste: (event, view) => pasteFromClipboardEvent(event, ctx),
             copy: (event, view) => clipboardFromSelection(event, view, false),
             cut: (event, view) => clipboardFromSelection(event, view, true),
           }),
         ),
         EditorView.lineWrapping,
-        decorationPlugin,
+        createDecorationPlugin(ctx),
         gutter({
           class: 'hwe-gutter',
-          lineMarker: (v, block) => cellFor(v, block),
+          lineMarker: (v, block) => cellFor(ctx, v, block),
           lineMarkerChange: (update) =>
             update.selectionSet ||
             update.docChanged ||
@@ -75,23 +78,23 @@ onMounted(() => {
           },
         }),
         lineStateField,
-        EditorView.updateListener.of(handleUpdate),
+        EditorView.updateListener.of((update) => handleUpdate(ctx, update)),
       ],
     }),
     parent: host.value,
   })
-  editorCtx.view = view
+  ctx.view = view
   view.dispatch({
     effects: setAllLineMeta.of({ metas: parsed.metas }),
     annotations: fromOutside.of(true),
   })
-  editorCtx.lastEmitted = joinedValue(view.state)
+  ctx.lastEmitted = joinedValue(view.state)
 })
 
 onBeforeUnmount(() => {
   view?.destroy()
   view = null
-  editorCtx.view = null
+  ctx.view = null
 })
 
 watch(
@@ -101,7 +104,7 @@ watch(
     const next = value ?? ''
     if (next === joinedValue(view.state)) return
     const parsed = parseStorage(next)
-    editorCtx.lastEmitted = next
+    ctx.lastEmitted = next
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: parsed.doc },
       effects: setAllLineMeta.of({ metas: parsed.metas }),
@@ -112,19 +115,21 @@ watch(
 
 // ===== 对外接口（坐标一律存储口径） =====
 
-function focus() {
+// preventScroll：调用方自己管滚动（比如缩放条还焦点时），别在这儿动视口
+function focus(options) {
   view?.focus()
+  if (!options?.preventScroll) scrollCaretIntoView()
 }
 
 function getSelection() {
-  return selectionPayload()
+  return selectionPayload(ctx)
 }
 
 function setValue(text, range) {
   if (!view) return
   const next = text ?? ''
   const parsed = parseStorage(next)
-  editorCtx.lastEmitted = next
+  ctx.lastEmitted = next
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: parsed.doc },
     effects: setAllLineMeta.of({ metas: parsed.metas }),
@@ -154,14 +159,14 @@ function setCaret(at, to = at) {
 }
 
 function keyEnter() {
-  if (view) enterAt(view)
+  if (view) enterAt(ctx, view)
 }
 
 function keyBackspace() {
   if (!view) return
-  const consecutive = editorCtx.lastKeyWasBackspace
-  editorCtx.lastKeyWasBackspace = true
-  if (!deleteAt(view, false, consecutive)) deleteCharBackward(view)
+  const consecutive = ctx.lastKeyWasBackspace
+  ctx.lastKeyWasBackspace = true
+  if (!deleteAt(ctx, view, false, consecutive)) deleteCharBackward(view)
 }
 
 function isLineRefused(index) {
@@ -200,6 +205,29 @@ function getLineRect(index) {
   }
 }
 
+async function pasteText(text) {
+  return pasteTextOf(ctx, text)
+}
+
+function getOtherDayBlocks() {
+  return getOtherDayBlocksOf(ctx)
+}
+
+function getJustCreatedLine() {
+  return ctx.justCreatedLine
+}
+
+// 把光标滚动进当前视口（焦点转换到别的编辑框时触发）
+function scrollCaretIntoView() {
+  if (!view) return
+  const pos = view.state.selection.main.head
+  const coords = view.coordsAtPos(pos)
+  const scroller = view.scrollDOM
+  if (!coords || !scroller) return
+  const top = coords.top - scroller.clientHeight / 2
+  if (coords.top < top) scroller.scrollTo({ top })
+}
+
 defineExpose({
   focus,
   setValue,
@@ -212,6 +240,7 @@ defineExpose({
   getCaretRect,
   getLineRect,
   getOtherDayBlocks,
+  getJustCreatedLine,
 })
 </script>
 

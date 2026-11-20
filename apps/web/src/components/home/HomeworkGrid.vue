@@ -44,7 +44,7 @@
                 <template v-for="(block, bi) in day.blocks" :key="bi">
                   <v-divider v-if="di > 0 || bi > 0" class="hw-divider" :class="{ 'hw-divider--with-heading': !block.inTitle && !!(day.date || block.custom), 'hw-divider--other': block.other && day.blocks[bi - 1]?.other && block.run === day.blocks[bi - 1]?.run }" />
                   <div class="hw-block" :class="{ 'hw-block--other': block.other }">
-                    <div v-if="!block.inTitle && (day.date || block.custom)" class="segment-label">
+                    <div v-if="!block.inTitle && (day.date || block.custom)" class="segment-label" :data-line="block.headingLine">
                       <span class="label-date">{{ day.date }}</span>
                       <span class="label-de">{{ day.date ? '的' : '' }}</span>
                       <span class="label-name">
@@ -56,6 +56,7 @@
                         v-for="(line, ti) in block.lines"
                         :key="ti"
                         class="hw-line"
+                        :data-line="line.index"
                         :class="{ 'hw-line-num': line.number && !block.hideNumber }"
                         :style="line.number && !block.hideNumber ? { '--hw-line-num-col': `${line.col}em` } : null"
                       ><span v-if="line.number && !block.hideNumber" class="hw-num">{{ line.number }}.</span>{{ line.text }}</div>
@@ -407,11 +408,43 @@ export default {
 
     openDay(item, day, event) {
       if (!day?.dateString) return
+      const payload = { origin: this.cardRect(event), caret: this.caretAtPoint(event) }
       if (day.dateString === FUTURE_DAY) {
-        this.$emit('open-dialog', item.key, { date: FUTURE_DAY, origin: this.cardRect(event) })
+        this.$emit('open-dialog', item.key, { date: FUTURE_DAY, ...payload })
         return
       }
-      this.$emit('open-dialog', item.key, { date: day.dateString, origin: this.cardRect(event) })
+      this.$emit('open-dialog', item.key, { date: day.dateString, ...payload })
+    },
+
+    // 点在文字上：给出「第几行第几列」，编辑面板据此把光标落到那一行；
+    // 点在空白（分隔线、行尾以外）返回 null，面板按原行为放末尾空行
+    caretAtPoint(event) {
+      const target = event?.target?.closest?.('.hw-line, .segment-label')
+      if (!target) return null
+      const line = Number(target.dataset.line)
+      if (!Number.isInteger(line) || line < 0) return null
+      // 小标题标签的展示文字和存档里的行不逐字对应，只给行首
+      if (target.classList.contains('segment-label')) return { line, column: 0 }
+      const x = event.clientX
+      const y = event.clientY
+      // 列 = 点击点在这一行正文文本里的偏移；浏览器支持两套 API
+      let node = null
+      let column = 0
+      const range = document.caretRangeFromPoint?.(x, y)
+      if (range) {
+        node = range.startContainer
+        column = range.startOffset
+      } else {
+        const pos = document.caretPositionFromPoint?.(x, y)
+        if (pos) {
+          node = pos.offsetNode
+          column = pos.offset
+        }
+      }
+      // 点在编号上（文本不在正文里）或点到的不是文本节点：退回行首
+      const inNumber = node?.parentElement?.classList?.contains?.('hw-num')
+      if (inNumber || (node && !target.contains(node))) column = 0
+      return { line, column }
     },
 
     // 截图取景范围只到卡片区

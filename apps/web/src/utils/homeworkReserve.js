@@ -284,8 +284,9 @@ export function lineReserveDays(lines, editDay, today) {
 }
 
 // 完成编辑、或者翻日期时扫一遍正文，把预定标记落实到具体日期上；
-// today 一律传「今天」；ownDate 传这份正文本身是哪一天
-export function parseReservations(content, today, ownDate = '') {
+// today 一律传「今天」；ownDate 传这份正文本身是哪一天；
+// only 传日期数组时只搬这些天的标记，别家的原样留在正文里（人工输入的等编辑完成再搬）
+export function parseReservations(content, today, ownDate = '', only = null) {
   const lines = content.split('\n')
   const blocks = []
   const rest = []
@@ -295,6 +296,12 @@ export function parseReservations(content, today, ownDate = '') {
     const parsed = parseReserveLine(markLine)
     const dateString = parsed ? resolveReserveDay(parsed.word, today) : ''
     if (!dateString) {
+      rest.push(markLine)
+      index++
+      continue
+    }
+    // 不在本次落实范围里：标记行和它下面的正文都原样留下
+    if (only && !only.includes(dateString)) {
       rest.push(markLine)
       index++
       continue

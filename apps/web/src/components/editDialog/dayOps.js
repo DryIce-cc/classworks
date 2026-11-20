@@ -58,16 +58,23 @@ export const dayOpsMethods = {
     this.switchDate(next)
   },
 
-  async switchDate(dateString) {
-    await this.settleReservations()
-    await this.loadContent(dateString)
+  async switchDate(dateString, settleOnly = null) {
+    await this.settleReservations(settleOnly)
+    this._navigatedDays = this._navigatedDays || new Set()
+    this._navigatedDays.add(dateString)
+    if (typeof this.loadStackDays === 'function') await this.loadStackDays()
+    else await this.loadContent(dateString)
+    this.currentDate = dateString
+    // 目标编辑框滚到栈中间；焦点不抢滚动（滚动事件因 _stackTarget 被忽略）
+    this.$nextTick(() => this.scrollDayIntoView?.(dateString))
     this.focusAndSync()
   },
 
-  // 把手工写的预定标记落实到各个日期上，返回被搬进去的日期和它们的新正文
-  async settleReservations() {
+  // 把手工写的预定标记落实到各个日期上，返回被搬进去的日期和它们的新正文；
+  // only 传日期数组则只搬这些天的标记
+  async settleReservations(only = null) {
     // ownDate 传当前天：指回自己这天的标记就地规范化，不进 blocks
-    const { blocks, rest } = parseReservations(this.content, this.todayString, this.currentDate)
+    const { blocks, rest } = parseReservations(this.content, this.todayString, this.currentDate, only)
     if (!blocks.length) {
       if (rest !== this.content) {
         this.content = rest

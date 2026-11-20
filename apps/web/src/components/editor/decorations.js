@@ -4,7 +4,6 @@ import { parseHeadingLine } from '@/utils/homeworkReserve'
 import { toDateString } from '@/utils/date'
 import { FUTURE_DAY } from '@/utils/storageKeys'
 import { otherDayRuns } from '@/utils/otherDayRuns'
-import { editorCtx } from './context'
 import {
   LINE_NONE,
   LINE_NUMBER,
@@ -37,7 +36,7 @@ const DAY_MARK = Decoration.mark({ class: 'hwe-date' })
 const HEAD_MARK = Decoration.mark({ class: 'hwe-head' })
 const DIVIDER_LINE = Decoration.line({ class: 'hwe-divider-line' })
 
-function buildDecorations(state) {
+function buildDecorations(state, ownDate) {
   const marks = []
   const { bodies, storageLines, metas } = lineInfo(state)
   for (let i = 0; i < bodies.length; i++) {
@@ -77,24 +76,28 @@ function buildDecorations(state) {
   return { decorations: Decoration.set(marks, true) }
 }
 
-export const decorationPlugin = ViewPlugin.fromClass(
-  class {
-    constructor(view) {
-      this.sets = buildDecorations(view.state)
-    }
-    update(update) {
-      if (update.docChanged || update.viewportChanged || update.selectionSet) {
-        this.sets = buildDecorations(update.state)
+export function createDecorationPlugin(ctx) {
+  return ViewPlugin.define(
+    (view) => {
+      const plugin = {
+        ctx,
+        sets: buildDecorations(view.state, ctx?.ownDate || ''),
+        update(update) {
+          if (update.docChanged || update.viewportChanged || update.selectionSet) {
+            plugin.sets = buildDecorations(update.state, plugin.ctx?.ownDate || '')
+          }
+        },
       }
-    }
-  },
-  { decorations: (value) => value.sets.decorations },
-)
+      return plugin
+    },
+    { decorations: (value) => value.sets.decorations },
+  )
+}
 
 // 「非今天段落」的行范围
-export function otherDayParagraphs(state) {
+export function otherDayParagraphs(state, ownDate) {
   const texts = lineInfo(state).storageLines
-  const own = editorCtx.ownDate || toDateString(new Date())
+  const own = ownDate || toDateString(new Date())
   const today = toDateString(new Date())
   const editDay = own === FUTURE_DAY ? today : own
   const selfDay = own === FUTURE_DAY ? FUTURE_DAY : undefined
@@ -102,12 +105,12 @@ export function otherDayParagraphs(state) {
 }
 
 // 「非今天段落」的视口矩形
-export function getOtherDayBlocks() {
-  const view = editorCtx.view
+export function getOtherDayBlocks(ctx) {
+  const view = ctx?.view
   if (!view) return []
   const state = view.state
   const doc = state.doc
-  const runs = otherDayParagraphs(state)
+  const runs = otherDayParagraphs(state, ctx?.ownDate || '')
   return runs
     .map(([from, to]) => {
       const a = view.coordsAtPos(doc.line(from + 1).from)
@@ -121,10 +124,10 @@ export function getOtherDayBlocks() {
 // 虚拟序号：光标停在未编号的空行时，按「真敲下去以后的连续号」显示（只影响编号栏）
 let ghostCacheState = null
 let ghostCache = null
-export function ghostNumbers(state) {
+export function ghostNumbers(state, ctx) {
   if (ghostCacheState === state) return ghostCache
   ghostCacheState = state
-  const view = editorCtx.view
+  const view = ctx?.view
   const sel = state.selection.main
   if (!sel.empty || state.selection.ranges.length !== 1) {
     ghostCache = null
@@ -135,7 +138,7 @@ export function ghostNumbers(state) {
   const text = bodies[i]
   const meta = metas[i] ?? LINE_NONE
   const composing =
-    i === editorCtx.compositionStartEmptyLine && view !== null && view.composing
+    i === (ctx?.compositionStartEmptyLine ?? -1) && view !== null && view.composing
   if ((text.trim() && !composing) || meta === LINE_REFUSED || meta === LINE_HEADING) {
     ghostCache = null
     return null
@@ -162,16 +165,16 @@ export function nextGhostNumber(bodies, metas, index) {
   return seq + 1
 }
 
-export function cellFor(view, block) {
+export function cellFor(ctx, view, block) {
   const state = view.state
   const line = state.doc.lineAt(block.from)
   const index = line.number - 1
   const { bodies, numbers, metas } = lineInfo(state)
   const meta = metas[index] ?? LINE_NONE
   const text = bodies[index]
-  const ghostNums = ghostNumbers(state)
+  const ghostNums = ghostNumbers(state, ctx)
   const isComposingEmpty =
-    index === editorCtx.compositionStartEmptyLine && view.composing
+    index === (ctx?.compositionStartEmptyLine ?? -1) && view.composing
   if (meta === LINE_HEADING) return new CellMarker('#', 'hwe-mark-head')
   if (!text.trim() || isComposingEmpty) {
     const sel = state.selection.main

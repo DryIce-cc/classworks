@@ -1,7 +1,6 @@
 // 行提示（coach）：瞄准当前行，显示/收掉提示气泡与箭头
 import { lineAt } from '@/utils/homeworkText'
 import { ARROW_TIP_OUTSIDE } from './constants'
-import { editorCtx } from '@/components/editor/context'
 
 export const coachMethods = {
   updateCurrentLine() {
@@ -21,9 +20,8 @@ export const coachMethods = {
       0,
       Math.min(caret - start - prefix, this.listMap.bodies[index].length),
     )
-    // 光标离开刚新建的空行后，标记作废
-    if (editorCtx.justCreatedLine !== index) editorCtx.justCreatedLine = -1
-    const justCreated = editorCtx.justCreatedLine === index
+    // 光标离开刚新建的空行后，标记作废（ctx 为实例级，经 editor 实例读取）
+    const justCreated = this.getEditor()?.getJustCreatedLine?.() === index
     if (
       !this.hasSelection &&
       !this.coach &&
@@ -132,10 +130,10 @@ export const coachMethods = {
       this.arrowVisible = false
       return
     }
-    const card = document.querySelector('.homework-dialog-content .hw-card')
-    const clipTop = card ? card.getBoundingClientRect().top : 0
-    const clipBottom = card ? card.getBoundingClientRect().bottom : window.innerHeight
-    this.arrowVisible = centerInViewport >= clipTop && centerInViewport <= clipBottom
+    // 多日栈的滚动裁在 .hw-stack 里：被 stack 裁掉的行不再画箭头
+    const stack = this.$refs.stackEl
+    const clip = stack ? stack.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+    this.arrowVisible = centerInViewport >= clip.top && centerInViewport <= clip.bottom
     if (!this.arrowVisible) {
       // 滚出去一次就永久收起
       this.coach.dismissed = true
@@ -162,19 +160,28 @@ export const coachMethods = {
     }
   },
 
-  // 非今天段落的黄线：每天一根，盖在卡片最外侧
+  // 非今天段落的黄线：每天一根，盖在卡片最外侧；超出 stack 视口的部分裁掉
   updateOtherDayBars() {
     const editor = this.getEditor()
     const card = document.querySelector('.homework-dialog-content .hw-card')
     if (!editor || !editor.getOtherDayBlocks || !card) return
     const cardTop = card.getBoundingClientRect().top
+    const stack = this.$refs.stackEl
+    const clipTop = stack ? stack.getBoundingClientRect().top : -Infinity
+    const clipBottom = stack ? stack.getBoundingClientRect().bottom : Infinity
     const zoom = (this.editorZoom || 100) / 100
     this.otherDayBars = editor
       .getOtherDayBlocks()
-      .map((block) => ({
-        top: (block.top - cardTop) / zoom,
-        height: Math.max(1, (block.bottom - block.top) / zoom),
-      }))
+      .map((block) => {
+        const top = Math.max(block.top, clipTop)
+        const bottom = Math.min(block.bottom, clipBottom)
+        if (bottom <= top) return null
+        return {
+          top: (top - cardTop) / zoom,
+          height: Math.max(1, (bottom - top) / zoom),
+        }
+      })
+      .filter(Boolean)
   },
 
   // 滚动时箭头跟着走；对话框比屏幕高时是卡片自己滚
@@ -182,7 +189,7 @@ export const coachMethods = {
     const root = this.getEditor()?.$el
     const scroller = root?.querySelector('.cm-scroller')
     const card = document.querySelector('.homework-dialog-content .hw-card')
-    const targets = [scroller, card].filter((el) => el && !this._arrowScrollers?.some((s) => s.el === el))
+    const targets = [scroller, this.$refs.stackEl, card].filter((el) => el && !this._arrowScrollers?.some((s) => s.el === el))
     if (!targets.length) return
     this._arrowScrollers = this._arrowScrollers || []
     for (const el of targets) {

@@ -39,13 +39,60 @@
   font-size: 0.7rem;
 }
 
-/* 对话框比屏幕高时卡片自己滚；滚动条藏起来，滚动照旧可用 */
+/* 卡片高度封顶视口（max-height 由模板按 zoom 算）：滚动只发生在编辑框栈里 */
 .hw-card {
-  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   /* 小键盘那一列总共占多宽：键位 156 + 间距 16 */
   --keypad-space: 172px;
   scrollbar-width: none;
   transition: opacity var(--motion-base) var(--ease-standard);
+}
+
+/* 多日编辑框栈：唯一的滚动区域；日期栏、附加科目、推荐面板、小键盘都在它外面 */
+.hw-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.hw-stack::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.hw-day-section {
+  width: 100%;
+  flex: 0 0 auto;
+}
+
+.hw-day-section :deep(.hw-field) {
+  width: 100%;
+}
+
+/* 日期小标：标出每天编辑框的起点；当前所选那天用黄色凸显 */
+.hw-day-label {
+  font-size: 0.72rem;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.42);
+  user-select: none;
+}
+
+.hw-day-section--active .hw-day-label {
+  color: #ffeb3b;
+}
+
+/* 高度规则：今天保留 8em 的大空框；其余日期按正文自然高（内容行 + 末尾一行空行），
+   空编辑框（只有一行空 doc，自然高 1 行）兜到两行。:not 加 specificity 压过编辑器里的 8em */
+.hw-day-section:not(.hw-day-section--today) :deep(.cm-content) {
+  min-height: 3em;
 }
 
 /* 自动关闭前最后 3 秒：只降不透明度 */
@@ -61,6 +108,16 @@
 
 .hw-panel {
   margin-top: -26px;
+  /* 标题/按钮区不动，把高度压力全交给编辑框栈 */
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.hw-row {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .date-caption {
@@ -119,21 +176,17 @@
   white-space: nowrap;
 }
 
-.hw-area {
-  display: flex;
-  align-items: flex-start;
-  width: 100%;
-  margin-left: -18px;
-}
-
-.hw-area :deep(.hw-field) {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-/* min-width:0：否则推荐面板最后一行的小标题名会把这一栏顶宽 */
+/* min-width:0：否则推荐面板最后一行的小标题名会把这一栏顶宽；min-height:0 才能把高度让给栈 */
 .hw-editor-col {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+}
+
+/* 栈以外的块（日期栏、附加科目、推荐面板）不参与压缩 */
+.hw-editor-col > *:not(.hw-stack) {
+  flex: 0 0 auto;
 }
 
 :deep(.v-chip) {

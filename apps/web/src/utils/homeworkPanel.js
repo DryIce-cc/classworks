@@ -96,7 +96,7 @@ function reserveRow(today, currentDate, scope, lit) {
   const chips = headingDayEntries(today)
   const target = resolveReserveDay(scope ? parseReserveLine(scope)?.word : '', today) || currentDate
   return {
-    prefix: '作为',
+    prefix: '预定为',
     groups: [chips],
     suffix: title ? `的${title}` : '的作业',
     reserve: true,

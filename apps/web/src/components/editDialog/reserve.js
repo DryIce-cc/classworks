@@ -60,22 +60,24 @@ export const reserveMethods = {
   },
 
   // 面板上点一个词：「作为…的 xx」那一栏按光标/选区分派到 chooseDay，其余直接写字
-  tapChip(chip, row) {
+  async tapChip(chip, row) {
     const word = chipLabel(chip)
     if (row?.reserve) {
       const before = this.content
       this.chooseDay(word, chip.date)
       // 点的是正在编辑的那天 = 去掉日期，不算「预定」
-      if (chip.date !== this.currentDate && this.content !== before) {
-        this.$nextTick(() => {
-          if (!this.dialogVisible) return
-          const bottom =
-            chip.date === FUTURE_DAY
-              ? [{ text: '作业会显示在' }, { text: '未来的每一天', yellow: true }]
-              : [{ text: '作业会显示到' }, { text: word, yellow: true }, { text: '结束' }]
-          this.showCoach('reserve', this.currentLineIndex, '已预定作业', bottom)
-        })
-      }
+      if (chip.date === this.currentDate || this.content === before) return
+      // 直接移动：标记刚落好，立刻就地落实（只搬这一天，不碰人工输入的标记），并导航到目标日
+      await this.switchDate(chip.date, [chip.date])
+      if (!this.dialogVisible) return
+      this.$nextTick(() => {
+        if (!this.dialogVisible) return
+        const bottom =
+          chip.date === FUTURE_DAY
+            ? [{ text: '作业会显示在' }, { text: '未来的每一天', yellow: true }]
+            : [{ text: '作业会显示到' }, { text: word, yellow: true }, { text: '结束' }]
+        this.showCoach('reserve', this.currentLineIndex, '已预定作业', bottom)
+      })
       return
     }
     // 否则就是普通推荐词：直接插进正文

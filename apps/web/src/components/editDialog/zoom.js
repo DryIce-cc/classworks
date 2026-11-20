@@ -14,7 +14,7 @@ export const zoomMethods = {
   // 兜底：焦点掉到 body（或从缩放条上被 blur），松手后再看一眼
   restoreEditorFocus() {
     if (!this.dialogVisible) return
-    this.$refs.editorRef?.focus?.({ preventScroll: true })
+    this.getEditor()?.focus?.({ preventScroll: true })
   },
 
   // 焦点一掉进缩放条就立刻还给正文；focusin 是同步事件，在这里还焦点光标位置也不会动
@@ -26,7 +26,7 @@ export const zoomMethods = {
       const lost =
         !active || active === document.body || !!active.closest?.(ZOOM_BAR_SELECTOR)
       if (!lost) return
-      this.$refs.editorRef?.focus?.({ preventScroll: true })
+      this.getEditor()?.focus?.({ preventScroll: true })
     }
     this.$nextTick(restore)
     window.clearTimeout(this._zoomFocusTimer)

@@ -16,6 +16,7 @@
     <v-card
       class="hw-card"
       :class="{ 'hw-card-closing': closeWarn }"
+      :style="{ maxHeight: cardMaxHeight }"
       border
       @mousedown="holdFocus"
       @contextmenu="blockMenu"
@@ -25,7 +26,7 @@
       </v-card-title>
 
       <v-card-text class="hw-panel">
-        <div ref="editorRow" class="d-flex">
+        <div ref="editorRow" class="d-flex hw-row">
           <div class="hw-editor-col flex-grow-1">
             <div ref="dateCaption" class="date-caption">
               <span class="day-label" :class="canGoToday ? 'text-yellow' : 'text-medium-emphasis'">{{ dayName }}的作业</span>
@@ -91,16 +92,29 @@
               </div>
             </div>
 
-            <div class="hw-area">
-              <homework-editor
-                ref="editorRef"
-                class="hw-field"
-                :model-value="content"
-                :own-date="currentDate"
-                @update:model-value="onEditorUpdate"
-                @selection-change="onEditorSelection"
-                @coach="onEditorCoach"
-              />
+            <!-- 滚动只发生在这一列：滚动到哪天就把焦点/日期转到哪天 -->
+            <div ref="stackEl" class="hw-stack" @scroll="onStackScroll" @focusin="onStackFocusin">
+              <div
+                v-for="day in stackDays"
+                :key="day"
+                class="hw-day-section"
+                :class="{
+                  'hw-day-section--active': day === currentDate,
+                  'hw-day-section--today': day === todayString,
+                }"
+                :data-date="day"
+              >
+                <div class="hw-day-label">{{ dayLabel(day) }}</div>
+                <homework-editor
+                  :ref="(el) => setEditorRef(day, el)"
+                  class="hw-field"
+                  :model-value="drafts[day] || ''"
+                  :own-date="day"
+                  @update:model-value="onDayUpdate(day, $event)"
+                  @selection-change="onDaySelection(day, $event)"
+                  @coach="onDayCoach(day, $event)"
+                />
+              </div>
             </div>
 
             <!-- 附加科目：只在光标停在这天的空行上摆出来；不摆时用 visibility 留着位置 -->
@@ -221,7 +235,8 @@ import HomeworkKeypad from '@/components/home/HomeworkKeypad.vue'
 import HomeworkPhrasePanel from '@/components/home/HomeworkPhrasePanel.vue'
 import EditorZoomBar from '@/components/home/EditorZoomBar.vue'
 import { getSetting, watchSettings } from '@/utils/settings'
-import { FUTURE_DAY } from '@/utils/storageKeys'
+import dataProvider from '@/utils/dataProvider'
+import { dayDataKey, dayFromKey, FUTURE_DAY } from '@/utils/storageKeys'
 import { formatDayName, parseDateString, shiftDateString, toDateString } from '@/utils/date'
 import { BOTTOM_KEYS, contextKeys, hints, panelRows } from '@/utils/homeworkPanel'
 import { lineReserveDays } from '@/utils/homeworkReserve'
@@ -230,7 +245,7 @@ import {
   commonDayInSelection,
   hasMixedDaysInSelection,
 } from '@/utils/homeworkDayOps'
-import { splitContent } from '@/utils/homeworkList'
+import { splitContent, positionAt } from '@/utils/homeworkList'
 import { DIALOG_BASE_WIDTH, ZOOM_MIN, ZOOM_MAX, FOCUS_KEEP_SELECTOR } from '@/components/editDialog/constants'
 import { morphMethods } from '@/components/editDialog/morph'
 import { idleMethods } from '@/components/editDialog/idle'
@@ -260,6 +275,11 @@ export default {
       type: String,
       default: '',
     },
+    // 点卡片某行带来的光标位置 { line, column }；没有就放末尾空行
+    initialCaret: {
+      type: Object,
+      default: null,
+    },
     extraSubjects: {
       type: Array,
       default: () => [],
@@ -281,6 +301,8 @@ export default {
       drafts: {},
       initialDrafts: {},
       currentDate: '',
+      stackDays: [],
+      FUTURE_DAY: FUTURE_DAY,
       currentLine: '',
       currentLineIndex: 0,
       currentLineStart: 0,
@@ -318,6 +340,12 @@ export default {
     this._closing = false
     this._openAnim = null
     this._arrowScrollers = null
+    this.editorRefs = {}
+    this._navigatedDays = new Set()
+    // 程序性滚动的目标位置：用来把「导航滚动」和「用户滚动」分开
+    this._stackTarget = null
+    // 一次性光标位置（点卡片进来时用），focusAndSync 消费后清空
+    this._pendingCaret = null
   },
   mounted() {
     document.addEventListener('pointerdown', this.handlePressStart, true)
@@ -373,6 +401,11 @@ export default {
     dialogMaxWidth() {
       const zoom = this.editorZoom / 100
       return `calc((100vw - 48px) / ${zoom})`
+    },
+    // 卡片高度封顶视口：超出部分只让编辑框栈自己滚，日期栏和按钮不动
+    cardMaxHeight() {
+      const zoom = this.editorZoom / 100
+      return `calc((100dvh - 48px) / ${zoom})`
     },
     dialogVisible: {
       get() {
@@ -495,7 +528,7 @@ export default {
     pickerOpen(open) {
       if (open || !this.dialogVisible) return
       this.$nextTick(() => {
-        this.$refs.editorRef?.focus?.({ preventScroll: true })
+        this.getEditor()?.focus?.({ preventScroll: true })
       })
     },
     // 正文一动就把预览推给展示板；真写盘只发生在 handleClose
@@ -515,10 +548,16 @@ export default {
         this.initialDrafts = {}
         this._baseCache = {}
         this.startCloseCountdown()
-        await this.loadContent(this.startDate)
+        this.currentDate = this.startDate
+        await this.loadStackDays()
         this.pendingCaretToEnd = true
+        this._pendingCaret = this.resolveInitialCaret()
         this.focusAndSync()
-        this.$nextTick(() => this.measureDateNoteFork())
+        this.$nextTick(() => {
+          // 打开时把主焦点日滚到栈中间：过去的日子在上方、将来的在下方
+          this.scrollDayIntoView(this.currentDate)
+          this.measureDateNoteFork()
+        })
         this.$nextTick(this.startOpenMorph)
         this.coach = null
         this.lastArrowLine = -1
@@ -543,7 +582,7 @@ export default {
     ...zoomMethods,
 
     getEditor() {
-      return this.$refs.editorRef || null
+      return this.editorRefs?.[this.currentDate] || null
     },
     // 打开面板就是来接着写的；动画收尾才轮到聚焦，期间用户自己点了控件就别再抢
     focusIfPending() {
@@ -554,16 +593,133 @@ export default {
       if (active && active !== document.body && active.closest?.(FOCUS_KEEP_SELECTOR)) return
       this.focusAndSync()
     },
-    // 聚焦等一拍，光标落在正文末尾
+    // 聚焦等一拍；有点卡片带来的光标位置就用它，否则落正文末尾。
+    // 先定位再聚焦：focus() 里会把光标滚进视口，顺序反了滚的还是旧光标
     focusAndSync() {
       this.$nextTick(() => {
+        const caret = this._pendingCaret ?? this.content.length
+        this._pendingCaret = null
+        this.getEditor()?.setCaret?.(caret)
         this.focusInput()
-        this.getEditor()?.setCaret?.(this.content.length)
         this.updateCurrentLine()
       })
     },
+    // { line, column } → 正文偏移；换不出来返回 null（面板按旧行为放末尾）
+    resolveInitialCaret() {
+      const caret = this.initialCaret
+      if (!caret || !Number.isInteger(caret.line) || caret.line < 0) return null
+      const offset = positionAt(splitContent(this.content), caret.line, Number(caret.column) || 0)
+      return Number.isFinite(offset) ? offset : null
+    },
     focusInput() {
-      this.$refs.editorRef?.focus?.()
+      this.getEditor()?.focus?.()
+    },
+    setEditorRef(day, el) {
+      if (el) this.editorRefs[day] = el
+      else delete this.editorRefs[day]
+    },
+    onDayUpdate(day, value) {
+      this.drafts[day] = value ?? ''
+      if (day === this.currentDate) this.updateCurrentLine()
+    },
+    onDaySelection(day) {
+      if (day !== this.currentDate) return
+      this.updateCurrentLine()
+    },
+    onDayCoach(day, payload) {
+      if (day !== this.currentDate) return
+      this.onEditorCoach(payload)
+    },
+    dayLabel(day) {
+      return day === FUTURE_DAY ? '未来的作业' : formatDayName(day)
+    },
+    // 导航后把目标编辑框滚到栈中间（打开面板、编辑日期按钮、预定按钮都走这里）
+    scrollDayIntoView(day) {
+      const stack = this.$refs.stackEl
+      if (!stack || !day) return
+      const el = stack.querySelector(`.hw-day-section[data-date="${day}"]`)
+      if (!el) return
+      const top = el.offsetTop - Math.max(0, (stack.clientHeight - el.offsetHeight) / 2)
+      const target = Math.max(0, Math.min(top, stack.scrollHeight - stack.clientHeight))
+      if (Math.abs(stack.scrollTop - target) < 1) return
+      this._stackTarget = target
+      stack.scrollTop = target
+    },
+    // 栈视口中线正压着哪一天；一条缝都没压住就取最近的
+    dayAtStackCenter(stack) {
+      const rect = stack.getBoundingClientRect()
+      const mid = rect.top + stack.clientHeight / 2
+      let best = ''
+      let bestDist = Infinity
+      for (const el of stack.querySelectorAll('.hw-day-section')) {
+        const r = el.getBoundingClientRect()
+        if (mid >= r.top && mid < r.bottom) return el.dataset.date
+        const dist = mid < r.top ? r.top - mid : mid - r.bottom
+        if (dist < bestDist) {
+          bestDist = dist
+          best = el.dataset.date
+        }
+      }
+      return best
+    },
+    // 用户滚动：滚到哪天就把日期和焦点转到哪天；焦点在按钮等控件上时不抢
+    onStackScroll() {
+      const stack = this.$refs.stackEl
+      if (!stack) return
+      if (this._stackTarget != null) {
+        if (Math.abs(stack.scrollTop - this._stackTarget) < 2) {
+          this._stackTarget = null
+          return
+        }
+        this._stackTarget = null
+      }
+      const day = this.dayAtStackCenter(stack)
+      if (!day || day === this.currentDate) return
+      this.currentDate = day
+      this.updateCurrentLine()
+      const active = document.activeElement
+      const inControl =
+        active && active !== document.body && !active.closest?.('.cm-editor, .cm-content')
+      if (!inControl) this.getEditor()?.focus?.()
+    },
+    // 点进别的编辑框：焦点到哪天，日期栏/coach 就跟到哪天（光标位置由编辑器实例自己保管）
+    onStackFocusin(event) {
+      const day = event.target?.closest?.('.hw-day-section')?.dataset?.date
+      if (!day || day === this.currentDate) return
+      this.currentDate = day
+      this.updateCurrentLine()
+    },
+    async loadStackDays() {
+      const days = new Set()
+      days.add(this.todayString)
+      days.add(FUTURE_DAY)
+      for (const d of Object.keys(this.drafts || {})) days.add(d)
+      if (this.initialDate) days.add(this.initialDate)
+      for (const d of this._navigatedDays || []) days.add(d)
+      try {
+        const res = await dataProvider.loadKeys({ limit: 1000 })
+        if (res?.ok && Array.isArray(res.data)) {
+          const dates = res.data.map(dayFromKey).filter(Boolean)
+          // readStoredDay 返回的是正文字符串（不是对象）：直接看有没有内容
+          const contents = await Promise.all(dates.map((ds) => this.ensureBase(ds)))
+          dates.forEach((ds, index) => {
+            if ((contents[index] || '').trim()) days.add(ds)
+          })
+        }
+      } catch (error) {
+        console.warn('加载多日列表失败:', error)
+      }
+      const past = [...days].filter((d) => d !== FUTURE_DAY && d < this.todayString).sort()
+      const future = [...days].filter((d) => d !== FUTURE_DAY && d > this.todayString).sort()
+      this.stackDays = [...new Set([...past, this.todayString, ...future, FUTURE_DAY])]
+      // 懒加载内容：有内容的日子才进 stack，这里补齐草稿（注意别走 loadContent：
+      // 它内部会改 currentDate，遍历期间会互相覆盖）
+      for (const d of this.stackDays) {
+        if (this.drafts[d] != null) continue
+        const trimmed = (await this.ensureBase(d)).trim()
+        this.initialDrafts[d] = trimmed
+        this.drafts[d] = this.padTrailingBlankLines(trimmed)
+      }
     },
   },
 }

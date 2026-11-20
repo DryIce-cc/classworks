@@ -44,7 +44,8 @@ export const cardModelMethods = {
       if (!text.trim()) continue
       // 板上编号每段从上到下连续，不沿用存档里可能留下的乱号
       const seqNumber = number ? ++seq : 0
-      current.lines.push({ number: seqNumber, text, col: seqNumber ? numColEm(seqNumber) : 0 })
+      // index = 这行在正文里的下标：点卡片某行时用来换算编辑框光标位置
+      current.lines.push({ number: seqNumber, text, col: seqNumber ? numColEm(seqNumber) : 0, index })
     }
     push()
     return paras
@@ -78,6 +79,8 @@ export const cardModelMethods = {
           day: head.day,
           title: head.gap + head.title,
           lines: para.lines,
+          // 这一小节起始行在正文里的下标：点小标题标签时光标落回那一行行首
+          headingLine: para.startLine,
           // 首段的 # 行标题已并到科目名后面，不再重复出小标题
           inTitle: index === 0 && paraIndex === 0 && (para.heading !== null || !!segment.label),
           other: run !== -1,

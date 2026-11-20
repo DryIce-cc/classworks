@@ -11,11 +11,11 @@ import {
   NUMBER_PREFIX,
 } from './lineState'
 import { HEADING_PREFIX } from '@/utils/homeworkReserve'
-import { editorCtx, armHeadDelete, adopting, fromOutside } from './context'
+import { armHeadDelete, adopting, fromOutside } from './context'
 
 // 「空行输入了字就补号」「正文删光了就摘号」
-export function settleBlanks(oldDoc, changes) {
-  const view = editorCtx.view
+export function settleBlanks(ctx, oldDoc, changes) {
+  const view = ctx.view
   const doc = view.state.doc
   const metas = view.state.field(lineStateField)
   const inv = changes.invert(oldDoc)
@@ -38,8 +38,8 @@ export function settleBlanks(oldDoc, changes) {
 }
 
 // 用户手敲了「1. 」或「# 」：把前缀从正文里拿掉、给这一行挂上记号
-export function adoptTypedMarkers() {
-  const view = editorCtx.view
+export function adoptTypedMarkers(ctx) {
+  const view = ctx.view
   const state = view.state
   const doc = state.doc
   const metas = state.field(lineStateField)
@@ -76,28 +76,28 @@ export function adoptTypedMarkers() {
   })
 }
 
-function settleBlanksFromUpdate(update) {
-  settleBlanks(update.startState.doc, update.changes)
+function settleBlanksFromUpdate(ctx, update) {
+  settleBlanks(ctx, update.startState.doc, update.changes)
 }
 
 // 组字结束后补一次收尾
-export function flushCompositionSettle() {
-  const view = editorCtx.view
-  if (!view || editorCtx.composingDoc === null || view.composing) return
-  const oldDoc = editorCtx.composingDoc
-  editorCtx.composingDoc = null
-  editorCtx.compositionStartEmptyLine = -1
+export function flushCompositionSettle(ctx) {
+  const view = ctx.view
+  if (!view || ctx.composingDoc === null || view.composing) return
+  const oldDoc = ctx.composingDoc
+  ctx.composingDoc = null
+  ctx.compositionStartEmptyLine = -1
   let changes = null
-  for (const u of editorCtx.composingUpdates) {
+  for (const u of ctx.composingUpdates) {
     changes = changes ? changes.compose(u.changes) : u.changes
   }
-  editorCtx.composingUpdates = []
-  if (changes) settleBlanks(oldDoc, changes)
-  adoptTypedMarkers()
+  ctx.composingUpdates = []
+  if (changes) settleBlanks(ctx, oldDoc, changes)
+  adoptTypedMarkers(ctx)
 }
 
-export function selectionPayload() {
-  const view = editorCtx.view
+export function selectionPayload(ctx) {
+  const view = ctx.view
   if (!view) return { anchor: 0, head: 0, from: 0, to: 0, empty: true }
   const main = view.state.selection.main
   const anchor = storageOffset(view.state, main.anchor)
@@ -111,38 +111,38 @@ export function selectionPayload() {
   }
 }
 
-export function handleUpdate(update) {
+export function handleUpdate(ctx, update) {
   const view = update.view
   const txs = update.transactions
   if (
-    editorCtx.headDeletePending &&
+    ctx.headDeletePending &&
     txs &&
     txs.length > 0 &&
     !txs.some((tr) => tr.annotation(armHeadDelete))
   ) {
-    editorCtx.headDeletePending = false
+    ctx.headDeletePending = false
   }
   if (update.view.composing) {
-    editorCtx.composingUpdates.push(update)
-    if (editorCtx.composingDoc === null) {
-      editorCtx.composingDoc = update.startState.doc.toString()
+    ctx.composingUpdates.push(update)
+    if (ctx.composingDoc === null) {
+      ctx.composingDoc = update.startState.doc.toString()
       const caret = view.state.doc.lineAt(view.state.selection.main.head)
-      editorCtx.compositionStartEmptyLine = caret.text.trim() === '' ? caret.number - 1 : -1
+      ctx.compositionStartEmptyLine = caret.text.trim() === '' ? caret.number - 1 : -1
     }
-  } else if (editorCtx.composingDoc !== null) {
-    flushCompositionSettle()
+  } else if (ctx.composingDoc !== null) {
+    flushCompositionSettle(ctx)
   } else if (
     update.docChanged &&
     !update.transactions.some((tr) => tr.annotation(fromOutside)) &&
     !update.transactions.some((tr) => tr.annotation(adopting))
   ) {
-    settleBlanksFromUpdate(update)
-    adoptTypedMarkers()
+    settleBlanksFromUpdate(ctx, update)
+    adoptTypedMarkers(ctx)
   }
   const value = joinedValue(view.state)
-  if (value !== editorCtx.lastEmitted) {
-    editorCtx.lastEmitted = value
-    editorCtx.emit?.('update:modelValue', value)
+  if (value !== ctx.lastEmitted) {
+    ctx.lastEmitted = value
+    ctx.emit?.('update:modelValue', value)
   }
-  if (update.selectionSet) editorCtx.emit?.('selection-change', selectionPayload())
+  if (update.selectionSet) ctx.emit?.('selection-change', selectionPayload(ctx))
 }

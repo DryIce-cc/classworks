@@ -124,6 +124,7 @@
     v-model="state.dialogVisible"
     :title="currentEditSubject"
     :initial-date="state.editDate"
+    :initial-caret="state.editCaret"
     :extra-subjects="currentEditExtraSubjects"
     :origin="state.dialogOrigin"
     @save="handleHomeworkSave"
@@ -185,6 +186,7 @@ export default {
         dialogVisible: false,
         // 点开面板的卡片在视口里的位置，面板从这儿长出来、缩回这儿
         dialogOrigin: null,
+        editCaret: null,
         dateString: '',
         // 本次打开编辑面板停在哪一天；卡片上点的是哪一天就进哪一天
         editDate: '',
@@ -429,6 +431,7 @@ export default {
       try {
         // 数据读完之前板上仍是旧的一天，读完后一次性换掉
         await this.commitSnapshot(dateStr)
+        this.state.dateString = dateStr
         this.state.selectedDateObj = selectedDate
         this.refreshScreenshotMatch()
         await this.$nextTick()

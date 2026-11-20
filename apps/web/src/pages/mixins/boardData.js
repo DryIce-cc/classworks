@@ -173,6 +173,8 @@ export default {
     openDialog(key, options = {}) {
       this.currentEditSubject = key
       this.state.editDate = options.date || this.state.dateString
+      // 点卡片文字时带来的光标位置（第几行第几列），没有就放末尾空行
+      this.state.editCaret = options.caret || null
       this.state.dialogOrigin = options.origin || null
       this.state.dialogVisible = true
     },

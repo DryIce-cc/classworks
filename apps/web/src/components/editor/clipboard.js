@@ -1,5 +1,5 @@
 // 复制 / 剪切 / 粘贴（存储口径拼装）
-import { editorCtx, pastedFromClipboard } from './context'
+import { pastedFromClipboard } from './context'
 import {
   LINE_NONE,
   LINE_NUMBER,
@@ -46,8 +46,8 @@ export function clipboardFromSelection(event, view, cutting) {
 }
 
 // 粘贴：像标题的行转小标题，「N. 条目」的转编号行
-export function pasteText(text) {
-  const view = editorCtx.view
+export function pasteText(ctx, text) {
+  const view = ctx?.view
   if (!view || text == null || text === '') return false
   const sel = view.state.selection.main
   const line = view.state.doc.lineAt(sel.head)
@@ -110,12 +110,12 @@ export function pasteText(text) {
   // 首行整理成 # 行了：报给面板挂提示
   if (isHeadingLine(insert.split('\n')[0])) {
     const at = view.state.doc.lineAt(sel.from)
-    if (at.from === sel.from) editorCtx.emit?.('coach', { type: 'paste', line: at.number - 1 })
+    if (at.from === sel.from) ctx?.emit?.('coach', { type: 'paste', line: at.number - 1 })
   }
   return true
 }
 
-export function pasteFromClipboardEvent(event) {
+export function pasteFromClipboardEvent(event, ctx) {
   const text = event.clipboardData?.getData('text/plain')
-  return text ? pasteText(text) : false
+  return text ? pasteText(ctx, text) : false
 }

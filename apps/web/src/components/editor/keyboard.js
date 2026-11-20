@@ -1,6 +1,6 @@
 // 键盘语义：回车、退格、上下键、行首/#/空格切换
 import { EditorSelection } from '@codemirror/state'
-import { editorCtx, armHeadDelete } from './context'
+import { armHeadDelete } from './context'
 import {
   LINE_NONE,
   LINE_NUMBER,
@@ -20,15 +20,15 @@ export function lineHeadIndex(view) {
 }
 
 // 回车之后光标正好停在某一行的行首：报给面板，提示「编号怎么切」
-function emitNumberCoach(view) {
+function emitNumberCoach(ctx, view) {
   const sel = view.state.selection.main
   const line = view.state.doc.lineAt(sel.head)
   if (sel.head !== line.from) return
-  editorCtx.emit?.('coach', { type: 'number', line: line.number - 1 })
+  ctx.emit?.('coach', { type: 'number', line: line.number - 1 })
 }
 
 // 回车。行首回车 = 在这一行上面插一个空行；别处 = 劈成两半
-export function enterAt(view) {
+export function enterAt(ctx, view) {
   const sel = view.state.selection.main
   if (!sel.empty) {
     view.dispatch(view.state.replaceSelection('\n'))
@@ -38,8 +38,8 @@ export function enterAt(view) {
   const index = line.number - 1
   const metas = view.state.field(lineStateField).slice()
   const meta = metas[index] ?? LINE_NONE
-  const afterHeadDelete = editorCtx.headDeletePending
-  editorCtx.headDeletePending = false
+  const afterHeadDelete = ctx.headDeletePending
+  ctx.headDeletePending = false
   if (sel.head === line.from) {
     metas.splice(index, 0, LINE_NONE)
     view.dispatch({
@@ -47,19 +47,19 @@ export function enterAt(view) {
       selection: EditorSelection.cursor(line.from + 1),
       effects: setAllLineMeta.of({ metas }),
     })
-    if (afterHeadDelete) emitNumberCoach(view)
+    if (afterHeadDelete) emitNumberCoach(ctx, view)
     return true
   }
   if (sel.head === line.to) {
     metas.splice(index + 1, 0, LINE_NONE)
     // 新建的空行：光标正停在上面；dispatch 是同步的，提示判定会在里面跑，标记必须先于 dispatch 立好
-    editorCtx.justCreatedLine = index + 1
+    ctx.justCreatedLine = index + 1
     view.dispatch({
       changes: { from: sel.head, insert: '\n' },
       selection: EditorSelection.cursor(sel.head + 1),
       effects: setAllLineMeta.of({ metas }),
     })
-    if (afterHeadDelete) emitNumberCoach(view)
+    if (afterHeadDelete) emitNumberCoach(ctx, view)
     return true
   }
   // 行中回车：上半行继承原记号，下半行若是编号行就续上号（连号重算自动跟过来）
@@ -70,12 +70,12 @@ export function enterAt(view) {
     selection: EditorSelection.cursor(sel.head + 1),
     effects: setAllLineMeta.of({ metas }),
   })
-  if (afterHeadDelete) emitNumberCoach(view)
+  if (afterHeadDelete) emitNumberCoach(ctx, view)
   return true
 }
 
 // 退格在行首。标题行退格 = 去掉 #（不并行）；编号不摘
-export function deleteAt(view, forward, consecutiveBackspace = false) {
+export function deleteAt(ctx, view, forward, consecutiveBackspace = false) {
   const sel = view.state.selection.main
   if (!sel.empty) return false
   const line = view.state.doc.lineAt(sel.head)
@@ -93,11 +93,11 @@ export function deleteAt(view, forward, consecutiveBackspace = false) {
     sel.head === line.from &&
     meta !== LINE_HEADING &&
     (meta === LINE_NUMBER || (line.text.trim() === '' && meta !== LINE_REFUSED))
-  editorCtx.headDeletePending = armed && !consecutiveBackspace
+  ctx.headDeletePending = armed && !consecutiveBackspace
   if (!forward && line.number === 1 && sel.head === line.from) {
     if (armed) {
-      editorCtx.headDeletePending = false
-      if (!consecutiveBackspace) emitNumberCoach(view)
+      ctx.headDeletePending = false
+      if (!consecutiveBackspace) emitNumberCoach(ctx, view)
     }
     return true
   }
@@ -186,14 +186,14 @@ export function moveVertically(view, down, extend) {
   return true
 }
 
-export function handleKeydown(event, view) {
+export function handleKeydown(ctx, event, view) {
   // 组字中不插手；其余键交给 CM6 原生
   if (event.isComposing) return false
   if (event.ctrlKey || event.metaKey || event.altKey) return false
-  const consecutiveBackspace = event.key === 'Backspace' && editorCtx.lastKeyWasBackspace
-  editorCtx.lastKeyWasBackspace = event.key === 'Backspace'
+  const consecutiveBackspace = event.key === 'Backspace' && ctx.lastKeyWasBackspace
+  ctx.lastKeyWasBackspace = event.key === 'Backspace'
   if (event.key !== 'Enter') {
-    editorCtx.headDeletePending = false
+    ctx.headDeletePending = false
   }
   if (event.key === 'Home' && !event.shiftKey) {
     const line = view.state.doc.lineAt(view.state.selection.main.head)
@@ -218,7 +218,7 @@ export function handleKeydown(event, view) {
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     return moveVertically(view, event.key === 'ArrowDown', event.shiftKey)
   }
-  if (event.key === 'Enter') return enterAt(view)
+  if (event.key === 'Enter') return enterAt(ctx, view)
   if (event.key === ' ' || event.key === '#') {
     const index = lineHeadIndex(view)
     if (index < 0) return false
@@ -233,7 +233,7 @@ export function handleKeydown(event, view) {
     toggleLineAt(view, index)
     return true
   }
-  if (event.key === 'Backspace') return deleteAt(view, false, consecutiveBackspace)
-  if (event.key === 'Delete') return deleteAt(view, true)
+  if (event.key === 'Backspace') return deleteAt(ctx, view, false, consecutiveBackspace)
+  if (event.key === 'Delete') return deleteAt(ctx, view, true)
   return false
 }
