@@ -131,7 +131,8 @@
 .hw-divider--with-heading {
   margin-top: 0;
   max-height: none;
-  height: calc(var(--hw-gap) * 2);
+  // 带小标题的分割线空隙跟无小标题的保持一致，不单独调高度
+  height: calc(var(--hw-gap) * 4);
 }
 
 .hw-divider--with-heading + .hw-block .segment-label {
@@ -222,7 +223,7 @@
   text-indent: calc(-1 * (var(--hw-line-num-col, 0) + var(--hw-num-gap)));
 }
 
-/* 编号占一格右对齐，贴着正文那一侧排。nowrap 是保命的：折行会让整行高度翻倍 */
+/* 编号占一格，左对齐贴着正文那一侧排。nowrap 是保命的：折行会让整行高度翻倍 */
 .hw-num {
   display: inline-block;
   width: var(--hw-line-num-col, 0);
@@ -230,5 +231,5 @@
   white-space: nowrap;
   color: #808080;
   text-indent: 0;
-  text-align: right;
+  text-align: left;
 }

@@ -86,9 +86,9 @@ export const cardModelMethods = {
       })
       const visible = blocks.filter((block) => block.lines.length || block.custom)
       if (!visible.length) continue
-      // 这一天只有一行且有序号时把序号藏起来（按天各算各的）
+      // 只有单行且不自动换行时才藏序号；文本超宽会折成多行，那就要显示
       const allLines = visible.flatMap((block) => block.lines)
-      const hideNumber = allLines.length === 1 && !!allLines[0].number
+      const hideNumber = allLines.length === 1 && !!allLines[0].number && !this.lineAutoWraps(allLines[0], item)
       for (const block of visible) block.hideNumber = hideNumber
       days.push({
         date: segment.label || '',

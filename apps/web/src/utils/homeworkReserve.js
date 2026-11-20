@@ -274,6 +274,9 @@ export function lineReserveDays(lines, editDay, today) {
     if (isHeadingLine(line)) {
       const parsed = parseHeadingLine(line)
       owner = (parsed?.word && resolveReserveDay(parsed.word, today)) || editDay || ''
+    } else if (line.trim() === '') {
+      // 一节正文（# 小标题 + 它的正文）结束后回到默认日：没有#行的段本来就是编辑框的日期
+      owner = editDay || ''
     }
     owners.push(owner)
   }

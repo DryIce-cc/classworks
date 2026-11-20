@@ -298,9 +298,12 @@ export default {
     try {
       await this.initializeData()
       this.refreshScreenshotMatch()
-      this.unwatchSettings = watchSettings(() => {
-        this.state.fontSize = getSetting('font.size')
-        this.state.contentStyle = { 'font-size': `${this.state.fontSize}px` }
+      this.unwatchSettings = watchSettings((settings, event) => {
+        // 编辑器缩放只该生效在对话框里；board 的字号设置才重排布局
+        if (event?.key && event.key !== 'editor.zoom') {
+          this.state.fontSize = getSetting('font.size')
+          this.state.contentStyle = { 'font-size': `${this.state.fontSize}px` }
+        }
       })
     } catch (err) {
       console.error('初始化失败:', err)

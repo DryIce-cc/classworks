@@ -25,6 +25,9 @@ html {
 
   // 滚动条位置常驻预留：内容跨视口高度时滚动条的出现/消失会让页面宽度变一次，卡片重新折行来回抖
   scrollbar-gutter: stable;
+
+  // 全局禁用双击缩放：touch-action manipulation 关掉双击手势，捏合与滚动不受影响
+  touch-action: manipulation;
 }
 
 // ===== 全站进度条的统一口径 =====

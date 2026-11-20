@@ -108,6 +108,7 @@ export const layoutEngineMethods = {
       next.set(item.key, this.itemSignature(item))
     }
     this._fastSignatures = next
+    this._fastStyleSignature = this.contentStyle ? JSON.stringify(this.contentStyle) : ''
   },
 
   // 布局对象每次都是整体替换，缓存里存的引用不会被后续的快速推演改脏
@@ -134,6 +135,7 @@ export const layoutEngineMethods = {
     }
     this._layout = entry.layout
     this._fastSignatures = new Map(entry.signatures)
+    this._fastStyleSignature = this.contentStyle ? JSON.stringify(this.contentStyle) : ''
     this._layoutSignature = ''
     this._layoutDayKey = this.dayKey
     this.layoutVersion++
@@ -150,6 +152,10 @@ export const layoutEngineMethods = {
 
     const items = this.sortedItems || []
     if (!items.length) return false
+    const styleSignature = this.contentStyle ? JSON.stringify(this.contentStyle) : ''
+    const styleChanged = styleSignature !== this._fastStyleSignature
+    // 字号/缩放这类纯样式变化也该进即时重算：它会影响卡高，还可能翻序号显隐
+    if (styleChanged) this._fastSignatures = new Map()
     const signatures = new Map()
     const changed = []
     for (const item of items) {
@@ -161,6 +167,7 @@ export const layoutEngineMethods = {
     if (signatures.size !== layout.placements.size) return false
     if (!changed.length) {
       this._fastSignatures = signatures
+      this._fastStyleSignature = styleSignature
       return true
     }
 
@@ -226,6 +233,7 @@ export const layoutEngineMethods = {
       max: Math.max(0, ...colHeights),
     }
     this._fastSignatures = signatures
+    this._fastStyleSignature = styleSignature
     this.layoutVersion++
     return true
   },
@@ -432,7 +440,7 @@ export const layoutEngineMethods = {
       if (rowMode) {
         placement.naturalWidth = measurements[placement.index]?.naturalWidth
       }
-      placements.set(item.key, { ...placement, textWidth, snapWidth })
+      placements.set(item.key, { ...placement, textWidth, snapWidth, naturalWidth: measurements[placement.index]?.naturalWidth })
       order.push(item.key)
     })
 

@@ -141,6 +141,7 @@ export default {
     this._layoutRunning = false
     this._layoutDirty = false
     this._fastSignatures = new Map()
+    this._fastStyleSignature = this.contentStyle ? JSON.stringify(this.contentStyle) : ''
     this._layoutCache = new Map()
     this._layoutDayKey = null
     this._scrollTimer = 0
@@ -175,6 +176,24 @@ export default {
       }
       return parsed
     },
+    // 序号显隐状态签名：单行不超宽才藏；任一处显隐变化都得立刻重排
+    hideSignature() {
+      const parts = []
+      for (const item of this.sortedItems || []) {
+        for (const day of this.buildDays(item)) {
+          for (const block of day.blocks || []) {
+            for (const line of block.lines || []) {
+              parts.push(`${item.key}|${day.dateString}|${block.hideNumber ? 'h' : 's'}`)
+            }
+          }
+        }
+      }
+      return parts.join('|')
+    },
+    // 卡片存在性签名：有卡的 key 列表。新增/删除的卡片要立刻重排，不能进暂停通道
+    presenceSignature() {
+      return (this.sortedItems || []).map((item) => item.key).join('|')
+    },
   },
   mounted() {
     this.scheduleLayout(0)
@@ -197,7 +216,11 @@ export default {
       this.applyRowWidthPreview()
       this.cacheCurrentLayout()
     }
-    this.scheduleLayout(this.paused ? 0 : 140)
+    // 编辑面板开着时不重排整版布局；正文变化靠上面的快速预览响应高度，
+    // 整版计算推迟到面板关闭后（保存后的卡片存在性变更随之接手）
+    if (!this.paused || this._layoutDayKey !== this.dayKey) {
+      this.scheduleLayout(this.paused ? 0 : 140)
+    }
     this.armIdleScroll()
     this.syncPlacedKeys()
   },
@@ -221,6 +244,18 @@ export default {
         this.layoutReady = false
         return
       }
+      this.scheduleLayout(0)
+    },
+    // 字号/缩放是离散变化：直接立刻重排，别等 updated 里的 140ms 防抖
+    contentStyle() {
+      this.scheduleLayout(0)
+    },
+    // 卡片显示/隐藏状态变化（如输入后号的显隐切换、新卡出现）即时重排
+    hideSignature() {
+      this.scheduleLayout(0)
+    },
+    // 卡片新增/删除（存在性变化）即时重排：不能进「编辑面板暂停」的防守逻辑
+    presenceSignature() {
       this.scheduleLayout(0)
     },
     paused(value) {
@@ -315,6 +350,19 @@ export default {
 
     snapWidth(item) {
       return !!this._layout?.placements?.get(item.key)?.snapWidth
+    },
+
+    // 单行正文在当前卡宽度下是否会因超宽自动折行；折行了序号就要保留
+    lineAutoWraps(line, item) {
+      const layout = this._layout
+      const placement = layout?.placements?.get(item?.key)
+      const textWidth = placement?.naturalWidth
+      const box = placement ? this.placementBox(layout, placement) : null
+      if (!placement || !box || !line?.text?.trim() || !textWidth) return false
+      // 编号藏掉时正文从 0 起排，可用宽度 = 卡宽 - 行距；超宽即自动折行
+      const fontSize = parseFloat(this.contentStyle?.['font-size']) || 16
+      const available = box.width - 0.3 * fontSize
+      return textWidth > available
     },
 
     itemStyle(item) {
