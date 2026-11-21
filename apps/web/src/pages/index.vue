@@ -29,7 +29,7 @@
         @click="captureBoard"
       />
 
-      <v-btn ref="btnDatePrev" icon="mdi-chevron-left" variant="text" title="查看昨天" @click="navigateDay(-1)" />
+      <v-btn ref="btnDatePrev" icon="mdi-chevron-left" variant="text" title="查看昨天" :disabled="!canGoPrev" @click="navigateDay(-1)" />
       <v-menu :close-on-content-click="false" location="bottom">
         <template #activator="{ props }">
           <v-btn ref="btnDateCalendar" v-bind="props" icon="mdi-calendar" variant="text" title="选择日期" />
@@ -42,7 +42,7 @@
           />
         </v-card>
       </v-menu>
-      <v-btn ref="btnDateNext" icon="mdi-chevron-right" variant="text" title="查看明天" @click="navigateDay(1)" />
+      <v-btn ref="btnDateNext" icon="mdi-chevron-right" variant="text" title="查看明天" :disabled="!canGoNext" @click="navigateDay(1)" />
 
       <v-btn
         ref="btnFontOut"
@@ -282,6 +282,35 @@ export default {
         .filter((day) => day.dateString > this.state.dateString)
         .sort((a, b) => a.dateString.localeCompare(b.dateString))
     },
+    // 停靠点（有内容的日子 + 今天）：上一天/下一天只在这类日子之间跳，空日不停
+    boardNavStops() {
+      const stops = new Set([this.todayString])
+      for (const day of this.storedDates || new Set()) {
+        if (typeof day === 'string' && day !== FUTURE_DAY) stops.add(day)
+      }
+      const from = this.state.dateString
+      if (from) stops.add(from)
+      return [...stops].filter(Boolean).sort()
+    },
+    boardNavIndex() {
+      return this.boardNavStops.indexOf(this.state.dateString)
+    },
+    // 停靠点之前还有更早的停靠日：才允许往上一天（今天之前没有内容就禁用）
+    canGoPrev() {
+      // const from = this.state.dateString
+      // if (from && from > this.todayString && from !== FUTURE_DAY) return true
+      // return this.boardNavIndex > 0
+      // TODO
+      return true
+    },
+    // 还有更晚的停靠日：才允许往下一天（未来之后没有内容就禁用）
+    canGoNext() {
+      const from = this.state.dateString
+      if (from && from >= this.todayString && from !== FUTURE_DAY) return true
+      const stops = this.boardNavStops
+      const index = this.boardNavIndex
+      return index >= 0 && index + 1 < stops.length
+    },
   },
 
   watch: {
@@ -441,8 +470,19 @@ export default {
       }
     },
 
-    navigateDay(offset) {
-      this.handleDateSelect(parseDateString(shiftDateString(this.state.dateString, offset)))
+    async navigateDay(offset) {
+      const from = this.state.dateString
+      // 今天之后的日子（FUTURE 除外）：只切一天不管有没有内容；今天及以前只跳有内容的日子
+      if (from && from >= this.todayString && from !== FUTURE_DAY) {
+        await this.handleDateSelect(parseDateString(shiftDateString(from, offset)))
+        return
+      }
+      const stops = this.boardNavStops
+      const index = this.boardNavIndex
+      const target = offset < 0 ? stops[index - 1] : stops[index + 1]
+      // 停靠点边缘（最早有内容的日子 / 未来）就停着，避免跳进空的日子
+      if (!target || target === from) return
+      await this.handleDateSelect(parseDateString(target))
     },
 
     goToday() {

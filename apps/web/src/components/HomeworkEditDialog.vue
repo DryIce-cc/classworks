@@ -29,29 +29,27 @@
         <div ref="editorRow" class="d-flex hw-row">
           <div class="hw-editor-col flex-grow-1">
             <div ref="dateCaption" class="date-caption">
-              <span class="day-label" :class="canGoToday ? 'text-yellow' : 'text-medium-emphasis'">{{ dayName }}的作业</span>
               <v-spacer />
-              <Transition name="fade">
-                <v-btn
-                  v-if="canGoToday"
-                  size="small"
-                  variant="tonal"
-                  prepend-icon="mdi-calendar-today"
-                  @mousedown.prevent
-                  @click="goToday"
-                >
-                  回到今天
-                </v-btn>
-              </Transition>
               <v-btn
                 ref="dateBtnPrev"
                 icon="mdi-chevron-left"
                 size="small"
                 variant="text"
                 title="上一天"
+                :disabled="!canGoPrev"
                 @mousedown.prevent
                 @click="shiftDate(-1)"
               />
+              <v-btn
+                size="small"
+                variant="text"
+                rounded="pill"
+                :disabled="isToday"
+                @mousedown.prevent
+                @click="goToday"
+              >
+                今天
+              </v-btn>
               <v-menu v-model="pickerOpen" :close-on-content-click="false" location="bottom">
                 <template #activator="{ props: activatorProps }">
                   <v-btn
@@ -64,7 +62,7 @@
                 </template>
                 <v-card border :style="pickerZoomStyle">
                   <v-date-picker
-                    :model-value="currentDateObj"
+                    :model-value="pickerModelValue"
                     color="primary"
                     @update:model-value="selectDate"
                   />
@@ -72,15 +70,14 @@
               </v-menu>
               <v-btn
                 ref="dateBtnNext"
-                prepend-icon="mdi-chevron-right"
-                rounded="pill"
+                icon="mdi-chevron-right"
                 variant="text"
                 size="small"
+                title="下一天"
+                :disabled="!canGoNext"
                 @mousedown.prevent
                 @click="shiftDate(1)"
-              >
-                {{ nextDayName }}
-              </v-btn>
+              />
               <div class="date-note" :class="{ 'date-note--on': showDateNote }" aria-hidden="true">
                 <span class="date-note__label" :style="{ left: forkStem + '%' }">编辑日期</span>
                 <svg class="date-note__fork" viewBox="0 0 100 20" preserveAspectRatio="none">
@@ -92,29 +89,42 @@
               </div>
             </div>
 
-            <!-- 滚动只发生在这一列：滚动到哪天就把焦点/日期转到哪天 -->
-            <div ref="stackEl" class="hw-stack" @scroll="onStackScroll" @focusin="onStackFocusin">
+            <!-- 滚动只发生在这一列：标题粘滞吸顶，吸住的那天就是当前日期 -->
+            <div
+              ref="stackEl"
+              class="hw-stack"
+              :class="{ 'hw-stack--navigating': _navAnim }"
+              :style="stackH ? { height: stackH + 'px' } : {}"
+              @scroll="onStackScroll"
+              @scrollend="onStackScrollEnd"
+              @focusin="onStackFocusin"
+            >
               <div
-                v-for="day in stackDays"
-                :key="day"
-                class="hw-day-section"
-                :class="{
-                  'hw-day-section--active': day === currentDate,
-                  'hw-day-section--today': day === todayString,
-                }"
-                :data-date="day"
-              >
-                <div class="hw-day-label">{{ dayLabel(day) }}</div>
-                <homework-editor
-                  :ref="(el) => setEditorRef(day, el)"
-                  class="hw-field"
-                  :model-value="drafts[day] || ''"
-                  :own-date="day"
-                  @update:model-value="onDayUpdate(day, $event)"
-                  @selection-change="onDaySelection(day, $event)"
-                  @coach="onDayCoach(day, $event)"
-                />
-              </div>
+                v-for="day in visibleDays"
+                  :key="day"
+                  class="hw-day-section"
+                  :class="{
+                    'hw-day-section--today': day === todayString,
+                    'hw-day-section--empty': day !== todayString && day !== editingDate && !(drafts[day] || '').trim(),
+                  }"
+                  :data-date="day"
+                >
+                  <div class="hw-day-label" @click="scrollDayIntoView(day)">{{ dayLabel(day) }}</div>
+                  <div class="hw-day-section__body">
+                    <homework-editor
+                      :ref="(el) => setEditorRef(day, el)"
+                      class="hw-field"
+                      :model-value="drafts[day] || ''"
+                      :own-date="day"
+                      @update:model-value="onDayUpdate(day, $event)"
+                      @selection-change="onDaySelection(day, $event)"
+                      @coach="onDayCoach(day, $event)"
+                    />
+                  </div>
+                </div>
+
+              <!-- 尾部占位：让最后一天也能被磁吸到栈顶 -->
+              <div class="hw-stack-spacer" aria-hidden="true" :style="{ height: spacerH + 'px' }" />
             </div>
 
             <!-- 附加科目：只在光标停在这天的空行上摆出来；不摆时用 visibility 留着位置 -->
@@ -301,6 +311,11 @@ export default {
       drafts: {},
       initialDrafts: {},
       currentDate: '',
+      // 正在写的那一天：焦点停在哪个编辑框就是哪天；没聚焦过退回 currentDate
+      editDate: '',
+      // 栈高 = 今天编辑框高度（视口不够则压到可用高度），由 measureStackHeight 填
+      stackH: 0,
+      spacerH: 0,
       stackDays: [],
       FUTURE_DAY: FUTURE_DAY,
       currentLine: '',
@@ -342,8 +357,22 @@ export default {
     this._arrowScrollers = null
     this.editorRefs = {}
     this._navigatedDays = new Set()
-    // 程序性滚动的目标位置：用来把「导航滚动」和「用户滚动」分开
-    this._stackTarget = null
+    // 导航平滑滚动期间不理会滚动事件（否则滚到一半就把日期改掉）
+    this._navAnim = false
+    this._navTimer = 0
+    this._snapTimer = 0
+    // 滚动过程中的速度/锚点，用于过坎反馈和停稳后的落位判定
+    this._stackScrollRaf = 0
+    this._lastScrollTop = 0
+    this._lastScrollTime = 0
+    this._scrollVelocity = 0
+    this._anchorSec = null
+    this._crossSec = null
+    this._settling = false
+    this._stackObserver = null
+    this._stackMutation = null
+    // 初始打开不做折叠动画：enter 把高度设 0 会让栈高测量读到 0 而定位失败。定位完成后才置 true
+    this._foldReady = false
     // 一次性光标位置（点卡片进来时用），focusAndSync 消费后清空
     this._pendingCaret = null
   },
@@ -370,7 +399,11 @@ export default {
   beforeUnmount() {
     this.stopHoldRepeat()
     this.detachArrowScroll()
+    this.teardownStackObserver()
+    if (this._stackScrollRaf) cancelAnimationFrame(this._stackScrollRaf)
     window.clearTimeout(this._zoomFocusTimer)
+    window.clearTimeout(this._navTimer)
+    window.clearTimeout(this._snapTimer)
     document.removeEventListener('pointerdown', this.handlePressStart, true)
     document.removeEventListener('pointerup', this.handlePressEnd, true)
     document.removeEventListener('pointercancel', this.cancelPress, true)
@@ -417,10 +450,10 @@ export default {
     },
     content: {
       get() {
-        return this.drafts[this.currentDate] || ''
+        return this.drafts[this.editingDate] || ''
       },
       set(value) {
-        this.drafts[this.currentDate] = value
+        if (this.editingDate) this.drafts[this.editingDate] = value
       },
     },
     listMap() {
@@ -431,6 +464,15 @@ export default {
     },
     todayString() {
       return toDateString(new Date())
+    },
+    // 正在写的那一天（内容与光标都跟它走）
+    editingDate() {
+      return this.editDate || this.currentDate
+    },
+    // 渲染所有已加载的日期（含空日），避免空日进出 DOM 导致滚动位置跳变/闪 today；
+    // 空日仅通过样式渐隐，不再移除节点
+    visibleDays() {
+      return this.stackDays || []
     },
     startDate() {
       return this.initialDate === FUTURE_DAY || /^\d{8}$/.test(this.initialDate)
@@ -444,14 +486,45 @@ export default {
     currentDateObj() {
       return parseDateString(this.anchorDate)
     },
+    // 未来作业（FUTURE_DAY）没有具体日期：日期选择器不把它画成「今天」的选中值
+    pickerModelValue() {
+      return this.currentDate === FUTURE_DAY ? null : this.currentDateObj
+    },
     dayName() {
       return this.currentDate === FUTURE_DAY ? '未来' : formatDayName(this.currentDate)
     },
     nextDayName() {
       return formatDayName(shiftDateString(this.anchorDate, 1))
     },
-    canGoToday() {
-      return !!this.currentDate && this.currentDate !== this.todayString
+    isToday() {
+      return !!this.currentDate && this.currentDate === this.todayString
+    },
+    // 导航停靠点：有内容的日子 + 今天；未来作业（FUTURE_DAY，无截止日、可编辑、放最后）
+    navStops() {
+      const stops = new Set([this.todayString, this.editingDate])
+      for (const day of this.stackDays || []) {
+        if (day === this.todayString || this.isContentDay(day)) stops.add(day)
+      }
+      // 未来作业可添加/可编辑，且无截止日：恒排最后；因此停在它上面时「下一天」必然禁用
+      if (this.currentDate === FUTURE_DAY) stops.add(FUTURE_DAY)
+      return [...stops].filter(Boolean).sort()
+    },
+    navIndex() {
+      return this.navStops.indexOf(this.editingDate)
+    },
+    // 「<」在最早的有内容日子（或今天之后没有任何内容）禁用；「>」在未来桶（无后一天）禁用。
+    // 今天之后的日子（FUTURE 除外）是逐日规划日：两个按钮都开，不看内容
+    canGoPrev() {
+      const from = this.editingDate
+      if (from && from > this.todayString && from !== this.FUTURE_DAY) return true
+      return this.navIndex > 0
+    },
+    canGoNext() {
+      const from = this.editingDate
+      if (from && from >= this.todayString && from !== this.FUTURE_DAY) return true
+      const stops = this.navStops
+      const index = this.navIndex
+      return index >= 0 && index + 1 < stops.length
     },
     forkStem() {
       const f = this.noteFork
@@ -459,12 +532,12 @@ export default {
     },
     // 「编辑日期」注释要的：面板不是今天、或光标段归别的日子时才出现
     showDateNote() {
-      if (!this.currentDate) return false
-      if (this.currentDate !== this.todayString) return true
+      if (!this.editingDate) return false
+      if (this.editingDate !== this.todayString) return true
       const rows = this.content.split('\n')
-      const owners = lineReserveDays(rows, this.currentDate, this.todayString)
+      const owners = lineReserveDays(rows, this.editingDate, this.todayString)
       const owner = owners[this.currentLineIndex]
-      return !!owner && owner !== this.currentDate
+      return !!owner && owner !== this.editingDate
     },
     // 「的 xx」那个 xx 用光标所在那一节的小标题名；都没有就空着，面板退回「的作业」
     reserveScope() {
@@ -480,7 +553,7 @@ export default {
         this.currentLine,
         this.todayString,
         this.reserveScope,
-        this.currentDate,
+        this.editingDate,
         selection,
       )
     },
@@ -491,7 +564,7 @@ export default {
         this.selectedRange.start,
         this.selectedRange.end,
         this.todayString,
-        this.currentDate,
+        this.editingDate,
       )
     },
     selectionMixedDays() {
@@ -501,7 +574,7 @@ export default {
         this.selectedRange.start,
         this.selectedRange.end,
         this.todayString,
-        this.currentDate,
+        this.editingDate,
       )
     },
     bottomKeys() {
@@ -524,6 +597,23 @@ export default {
     },
   },
   watch: {
+    // 焦点换到别的日子：空日折叠/展开后 DOM 变了，重算栈高与尾部占位（栈高基准固定为今天，不受影响）
+    editingDate() {
+      if (!this.dialogVisible || !this._foldReady) return
+      this.$nextTick(() => {
+        if (!this.dialogVisible) return
+        this.setupStackObserver()
+        this.measureStackHeight()
+      })
+    },
+    visibleDays() {
+      if (!this.dialogVisible) return
+      this.$nextTick(() => {
+        if (!this.dialogVisible) return
+        this.setupStackObserver()
+        this.measureStackHeight()
+      })
+    },
     // 日期选择器收起来之后把焦点还给输入框
     pickerOpen(open) {
       if (open || !this.dialogVisible) return
@@ -549,14 +639,17 @@ export default {
         this._baseCache = {}
         this.startCloseCountdown()
         this.currentDate = this.startDate
+        this.editDate = this.startDate
         await this.loadStackDays()
         this.pendingCaretToEnd = true
         this._pendingCaret = this.resolveInitialCaret()
-        this.focusAndSync()
         this.$nextTick(() => {
-          // 打开时把主焦点日滚到栈中间：过去的日子在上方、将来的在下方
-          this.scrollDayIntoView(this.currentDate)
+          this.setupStackObserver?.()
           this.measureDateNoteFork()
+          // CodeMirror 的高度要等它自己 measure 完才稳定，单点 rAF 太早。
+          // 逐帧测量+定位直到栈高就绪、目标段落存在，避免偶发停在今天
+          this._navAnim = true
+          this.settleOpenPosition(this.startDate, 0)
         })
         this.$nextTick(this.startOpenMorph)
         this.coach = null
@@ -581,8 +674,72 @@ export default {
     ...editTextMethods,
     ...zoomMethods,
 
+    // 打开后逐帧等待布局稳定再定位（CodeMirror 高度异步稳定，单点测量太早）
+    settleOpenPosition(day, tries) {
+      if (!this.dialogVisible) return
+      const stack = this.$refs.stackEl
+      const target = stack?.querySelector(`.hw-day-section[data-date="${day}"]`)
+      this.measureStackHeight()
+      if ((!target || !this.stackH) && tries < 12) {
+        requestAnimationFrame(() => this.settleOpenPosition(day, tries + 1))
+        return
+      }
+      // 定位期间锁住日期反写，否则等待途中 syncStickyDate 会把目标日改掉
+      this.scrollDayIntoView(day, true)
+      this.currentDate = day
+      this.editDate = day
+      this._navAnim = false
+      this.focusAndSync()
+      // 定位完成后才允许折叠动画，避免初始渲染的 enter 把高度设 0 干扰测量
+      this._foldReady = true
+    },
+    // 折叠动画：段落高度不定，用 JS 量真实高度做过渡；css=false 时须手动 done 收尾
+    beforeFoldEnter(el) {
+      el.style.overflow = 'hidden'
+      el.style.height = '0px'
+      el.style.opacity = '0'
+    },
+    foldEnter(el, done) {
+      if (!this._foldReady) return done()
+      const target = el.scrollHeight
+      el.style.transition = 'height 0.18s ease, opacity 0.18s ease'
+      requestAnimationFrame(() => {
+        el.style.height = `${target}px`
+        el.style.opacity = '1'
+      })
+      const end = (e) => {
+        if (e.propertyName !== 'height') return
+        el.removeEventListener('transitionend', end)
+        done()
+      }
+      el.addEventListener('transitionend', end)
+    },
+    afterFold(el) {
+      el.style.height = ''
+      el.style.opacity = ''
+      el.style.transition = ''
+      el.style.overflow = ''
+    },
+    beforeFoldLeave(el) {
+      el.style.overflow = 'hidden'
+      el.style.height = `${el.scrollHeight}px`
+      el.style.opacity = '1'
+    },
+    foldLeave(el, done) {
+      if (!this._foldReady) return done()
+      void el.offsetHeight
+      el.style.transition = 'height 0.16s ease, opacity 0.16s ease'
+      el.style.height = '0px'
+      el.style.opacity = '0'
+      const end = (e) => {
+        if (e.propertyName !== 'height') return
+        el.removeEventListener('transitionend', end)
+        done()
+      }
+      el.addEventListener('transitionend', end)
+    },
     getEditor() {
-      return this.editorRefs?.[this.currentDate] || null
+      return this.editorRefs?.[this.editingDate] || null
     },
     // 打开面板就是来接着写的；动画收尾才轮到聚焦，期间用户自己点了控件就别再抢
     focusIfPending() {
@@ -598,17 +755,42 @@ export default {
     focusAndSync() {
       this.$nextTick(() => {
         const caret = this._pendingCaret ?? this.content.length
+        const editor = this.getEditor()
+        if (!editor) {
+          // 编辑框还没挂好，保留光标位置稍后重试，别把待处理光标清掉落回末尾；
+          // 面板已经关了就别再进场重试
+          if (!this.dialogVisible) return
+          requestAnimationFrame(() => this.focusAndSync())
+          return
+        }
         this._pendingCaret = null
-        this.getEditor()?.setCaret?.(caret)
+        editor.setCaret?.(caret)
         this.focusInput()
         this.updateCurrentLine()
+        requestAnimationFrame(() => this.ensureCaretVisible())
       })
+    },
+    // 把光标滚进栈的可视区（多日滚动容器），日期标题仍保持吸附
+    ensureCaretVisible() {
+      const editor = this.getEditor()
+      const stack = this.$refs.stackEl
+      if (!editor || !stack) return
+      const rect = editor.getCaretRect?.()
+      if (!rect) return
+      const zoom = this.editorZoom / 100
+      const sRect = stack.getBoundingClientRect()
+      const margin = 6
+      let delta = 0
+      if (rect.top < sRect.top + margin) delta = rect.top - (sRect.top + margin)
+      else if (rect.bottom > sRect.bottom - margin) delta = rect.bottom - (sRect.bottom - margin)
+      if (delta) stack.scrollTop += delta / zoom
     },
     // { line, column } → 正文偏移；换不出来返回 null（面板按旧行为放末尾）
     resolveInitialCaret() {
       const caret = this.initialCaret
       if (!caret || !Number.isInteger(caret.line) || caret.line < 0) return null
-      const offset = positionAt(splitContent(this.content), caret.line, Number(caret.column) || 0)
+      const column = Number.isFinite(caret.column) ? caret.column : 0
+      const offset = positionAt(splitContent(this.content), caret.line, column)
       return Number.isFinite(offset) ? offset : null
     },
     focusInput() {
@@ -620,74 +802,305 @@ export default {
     },
     onDayUpdate(day, value) {
       this.drafts[day] = value ?? ''
-      if (day === this.currentDate) this.updateCurrentLine()
+      if (day === this.editingDate) this.updateCurrentLine()
+      this.$nextTick(() => this.measureStackHeight())
     },
     onDaySelection(day) {
-      if (day !== this.currentDate) return
+      if (day !== this.editingDate) return
       this.updateCurrentLine()
     },
     onDayCoach(day, payload) {
-      if (day !== this.currentDate) return
+      if (day !== this.editingDate) return
       this.onEditorCoach(payload)
     },
     dayLabel(day) {
-      return day === FUTURE_DAY ? '未来的作业' : formatDayName(day)
+      return day === FUTURE_DAY ? '未来的作业' : `${formatDayName(day)}的作业`
     },
-    // 导航后把目标编辑框滚到栈中间（打开面板、编辑日期按钮、预定按钮都走这里）
-    scrollDayIntoView(day) {
+    // 把目标日的标题滚到栈顶。优先用浏览器原生平滑滚动（通用、bug 少），避免自定义
+    // rAF 与 CSS scroll-snap 互相打架导致的闪/跳。instant=打开时瞬时到位。
+    // 返回 Promise，调用方可等滚动落位后再聚焦，避免 focus() 的 scrollCaretIntoView
+    // 与栈滚动互相干扰。
+    scrollDayIntoView(day, instant = false) {
       const stack = this.$refs.stackEl
-      if (!stack || !day) return
-      const el = stack.querySelector(`.hw-day-section[data-date="${day}"]`)
-      if (!el) return
-      const top = el.offsetTop - Math.max(0, (stack.clientHeight - el.offsetHeight) / 2)
-      const target = Math.max(0, Math.min(top, stack.scrollHeight - stack.clientHeight))
-      if (Math.abs(stack.scrollTop - target) < 1) return
-      this._stackTarget = target
-      stack.scrollTop = target
-    },
-    // 栈视口中线正压着哪一天；一条缝都没压住就取最近的
-    dayAtStackCenter(stack) {
-      const rect = stack.getBoundingClientRect()
-      const mid = rect.top + stack.clientHeight / 2
-      let best = ''
-      let bestDist = Infinity
-      for (const el of stack.querySelectorAll('.hw-day-section')) {
-        const r = el.getBoundingClientRect()
-        if (mid >= r.top && mid < r.bottom) return el.dataset.date
-        const dist = mid < r.top ? r.top - mid : mid - r.bottom
-        if (dist < bestDist) {
-          bestDist = dist
-          best = el.dataset.date
+      if (!stack || !day) return Promise.resolve()
+      this._navAnim = true
+      let tries = 0
+      const locate = () => {
+        this.measureStackHeight()
+        const el = stack.querySelector(`.hw-day-section[data-date="${day}"]`)
+        if (!el && tries < 15) {
+          tries++
+          return new Promise((resolve) => requestAnimationFrame(() => resolve(locate())))
         }
+        return Promise.resolve(el || null)
       }
-      return best
-    },
-    // 用户滚动：滚到哪天就把日期和焦点转到哪天；焦点在按钮等控件上时不抢
-    onStackScroll() {
-      const stack = this.$refs.stackEl
-      if (!stack) return
-      if (this._stackTarget != null) {
-        if (Math.abs(stack.scrollTop - this._stackTarget) < 2) {
-          this._stackTarget = null
+      return locate().then((el) => {
+        if (!el) {
+          this._navAnim = false
           return
         }
-        this._stackTarget = null
-      }
-      const day = this.dayAtStackCenter(stack)
-      if (!day || day === this.currentDate) return
-      this.currentDate = day
-      this.updateCurrentLine()
-      const active = document.activeElement
-      const inControl =
-        active && active !== document.body && !active.closest?.('.cm-editor, .cm-content')
-      if (!inControl) this.getEditor()?.focus?.()
+        const max = Math.max(0, stack.scrollHeight - stack.clientHeight)
+        const target = Math.max(0, Math.min(el.offsetTop, max))
+        // 收尾：导航结束（无论瞬时落地还是平滑滚动完）统一复位状态，避免各路径行为不一致
+        const prevSnap = stack.style.scrollSnapType
+        stack.style.scrollSnapType = 'none'
+        const settle = () => {
+          this._navAnim = false
+          // 滚动期间临时关掉 CSS snap，落地后再恢复，避免 snap 与平滑滚动互相抢
+          stack.style.scrollSnapType = prevSnap || ''
+          this.syncStickyDate()
+          if (day) this.currentDate = day
+        }
+        if (instant || Math.abs(stack.scrollTop - target) < 1) {
+          if (instant) stack.scrollTop = target
+          settle()
+          return
+        }
+        return new Promise((resolve) => {
+          let done = false
+          const finish = () => {
+            if (done) return
+            done = true
+            stack.removeEventListener('scrollend', onEnd)
+            window.clearTimeout(fallback)
+            const prevScrollTop = stack.scrollTop
+            const emptySections = [...stack.querySelectorAll('.hw-day-section--empty')]
+            let removedAbove = 0
+            for (const sec of emptySections) {
+              const secTop = sec.offsetTop
+              const secH = sec.offsetHeight
+              if (secTop + secH <= prevScrollTop) removedAbove += secH
+              else if (secTop < prevScrollTop) removedAbove += (prevScrollTop - secTop)
+            }
+            settle()
+            // 空日折叠后内容上移，scrollTop 要相应往前补偿，否则落点会错
+            this.$nextTick(() => {
+              stack.scrollTop = Math.max(0, prevScrollTop - removedAbove)
+            })
+            resolve()
+          }
+          const onEnd = () => finish()
+          stack.addEventListener('scrollend', onEnd, { once: true })
+          // scrollend 兜底：部分浏览器/场景不触发
+          const fallback = window.setTimeout(finish, Math.max(600, Math.abs(target - stack.scrollTop) * 0.5 + 300))
+          stack.scrollTo({ top: target, behavior: 'smooth' })
+        })
+      })
     },
-    // 点进别的编辑框：焦点到哪天，日期栏/coach 就跟到哪天（光标位置由编辑器实例自己保管）
+    // 吸在栈顶的那根标题 = 当前日期；只换日期，不抢焦点
+    syncStickyDate() {
+      const stack = this.$refs.stackEl
+      if (!stack) return
+      // 用滚动位置判定当前粘滞日，比 getBoundingClientRect 更稳定（不受缩放/过渡影响）
+      const scrollTop = stack.scrollTop
+      const sections = [...stack.querySelectorAll('.hw-day-section')]
+      let day = ''
+      let anchor = null
+      for (const section of sections) {
+        if (section.offsetTop > scrollTop + 8) break
+        if (section.classList.contains('hw-day-section--empty')) continue
+        day = section.dataset.date || day
+        anchor = section
+      }
+      if (!day) {
+        anchor = sections.find((sec) => !sec.classList.contains('hw-day-section--empty')) || sections[0]
+        day = anchor?.dataset?.date || ''
+      }
+      if (this._anchorSec && this._anchorSec !== anchor) {
+        this._anchorSec.classList.remove('hw-day-section--anchor')
+      }
+      anchor?.classList.add('hw-day-section--anchor')
+      this._anchorSec = anchor
+      if (day && day !== this.currentDate) this.currentDate = day
+    },
+    // 段落几何：空日折叠为 0 高，不参与落点判定；今天即使暂时空着也占高度，要算进去
+    readStackGeometry() {
+      const stack = this.$refs.stackEl
+      if (!stack) return null
+      const nodes = [...stack.querySelectorAll('.hw-day-section')]
+        .filter((el) => !el.classList.contains('hw-day-section--empty'))
+      if (!nodes.length) return null
+      const view = stack.clientHeight
+      const top = stack.scrollTop
+      const max = Math.max(0, stack.scrollHeight - view)
+      let index = 0
+      for (let i = 0; i < nodes.length; i++) {
+        if (nodes[i].offsetTop > top + 8) break
+        index = i
+      }
+      const sections = nodes.map((el, i) => {
+        const t = el.offsetTop
+        const h = el.offsetHeight
+        const tall = h > view + 1
+        // 长日的「仍吸顶」最远位置是它底边贴住视口底；短日只有标题吸顶一个落点
+        const pin = tall ? Math.max(t, Math.min(t + h - view, max)) : Math.min(t, max)
+        const pinNext = i + 1 < nodes.length ? Math.min(nodes[i + 1].offsetTop, max) : pin
+        return { el, day: el.dataset.date, top: t, height: h, tall, pin, pinNext }
+      })
+      return { stack, sections, index, view, top, max }
+    },
+    // 滚动中的过坎反馈：0 = 稳在当天，1 = 下一天即将吸顶。直接写 DOM，不走响应式每帧重渲染
+    updateStackCrossFeedback() {
+      if (this._navAnim) return
+      const geom = this.readStackGeometry()
+      const sec = geom?.sections[geom.index]
+      if (!sec) return
+      if (this._crossSec && this._crossSec !== sec.el) {
+        this._crossSec.style.removeProperty('--day-cross')
+      }
+      this._crossSec = sec.el
+      const span = sec.pinNext - sec.pin
+      const cross = span > 2 && geom.top > sec.pin - 2
+        ? Math.max(0, Math.min(1, (geom.top - sec.pin) / span))
+        : 0
+      sec.el.style.setProperty('--day-cross', cross.toFixed(3))
+    },
+    clearStackCrossFeedback() {
+      this._crossSec?.style.removeProperty('--day-cross')
+      this._crossSec = null
+    },
+    // 停稳纠偏：短日只许吸顶；长日内部自由滚，一旦越过底边就二选一——进下一天或弹回当天
+    settleStackPosition() {
+      if (this._navAnim || this._settling) return
+      const geom = this.readStackGeometry()
+      if (!geom) return
+      const sec = geom.sections[geom.index]
+      if (!sec) return
+      // 长日内部（标题仍吸顶的那一段）完全不干预，否则会破坏「当天内自由滚」
+      if (sec.tall && geom.top < sec.pin - 2) return
+      const span = sec.pinNext - sec.pin
+      let target = sec.pin
+      if (span > 2) {
+        const p = Math.max(0, Math.min(1, (geom.top - sec.pin) / span))
+        // 速度只在刚停下的瞬间有效，久了按 0 处理；向下滑更容易过坎，向上滑更容易弹回
+        const age = performance.now() - this._lastScrollTime
+        const v = age > 120 ? 0 : this._scrollVelocity
+        const bias = Math.max(-0.25, Math.min(0.25, v * 0.12))
+        target = p > 0.5 - bias ? sec.pinNext : sec.pin
+      }
+      target = Math.max(0, Math.min(target, geom.max))
+      if (Math.abs(geom.top - target) <= 2) {
+        this.clearStackCrossFeedback()
+        return
+      }
+      this.animateStackTo(target)
+    },
+    // 轻量落位动画：只动 scrollTop，不重做空日折叠/日期导航那套重活
+    animateStackTo(target) {
+      const stack = this.$refs.stackEl
+      if (!stack) return
+      this._settling = true
+      const prevSnap = stack.style.scrollSnapType
+      stack.style.scrollSnapType = 'none'
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        stack.removeEventListener('scrollend', onEnd)
+        window.clearTimeout(fallback)
+        stack.style.scrollSnapType = prevSnap || ''
+        this._settling = false
+        this.clearStackCrossFeedback()
+        this.syncStickyDate()
+      }
+      const onEnd = () => finish()
+      stack.addEventListener('scrollend', onEnd, { once: true })
+      const fallback = window.setTimeout(finish, reduce ? 0 : 520)
+      stack.scrollTo({ top: target, behavior: reduce ? 'auto' : 'smooth' })
+    },
+    // 用户滚动：记录速度、更新过坎反馈；落点纠偏交给 scrollend 或静止兜底
+    onStackScroll() {
+      if (this._navAnim) return
+      const stack = this.$refs.stackEl
+      if (!stack) return
+      const top = stack.scrollTop
+      const now = performance.now()
+      // 自纠偏期间不算速度、也不再排队新的落位，但进度条继续跟着回位动画走
+      if (!this._settling) {
+        const dt = now - this._lastScrollTime
+        if (dt > 0 && dt < 200) {
+          const v = (top - this._lastScrollTop) / dt
+          this._scrollVelocity = this._scrollVelocity * 0.55 + v * 0.45
+        }
+        this._lastScrollTop = top
+        this._lastScrollTime = now
+      }
+
+      this.syncStickyDate()
+      if (!this._stackScrollRaf) {
+        this._stackScrollRaf = requestAnimationFrame(() => {
+          this._stackScrollRaf = 0
+          this.updateStackCrossFeedback()
+        })
+      }
+      if (!this._settling) {
+        // 部分浏览器不触发 scrollend，静止 160ms 后兜底跑一次落位规则
+        window.clearTimeout(this._snapTimer)
+        this._snapTimer = window.setTimeout(() => this.settleStackPosition(), 160)
+      }
+    },
+    onStackScrollEnd() {
+      window.clearTimeout(this._snapTimer)
+      // _navAnim 由 scrollDayIntoView 收尾，自纠偏的 scrollend 由 animateStackTo 收尾
+      if (this._navAnim || this._settling) return
+      this.settleStackPosition()
+    },
+    // 点进别的编辑框：写入目标跟着焦点走，日期栏/高亮也跟过去
     onStackFocusin(event) {
       const day = event.target?.closest?.('.hw-day-section')?.dataset?.date
-      if (!day || day === this.currentDate) return
-      this.currentDate = day
+      if (!day) return
+      // 顶栏按钮日期跟 sticky 标题走，不跟焦点走；这里只切编辑目标日
+      this.editDate = day
       this.updateCurrentLine()
+    },
+    // 栈高 = 今天的作业编辑框高度（屏幕高度不够时压到可用高度）；今天高度变化时同步更新
+    measureStackHeight() {
+      if (!this.dialogVisible) return
+      const stack = this.$refs.stackEl
+      const col = stack?.parentElement
+      const today = stack?.querySelector('.hw-day-section--today')
+      if (!stack || !col || !today) return
+      const zoom = this.editorZoom / 100
+      let used = 0
+      for (const el of col.children) {
+        if (el === stack || el === this.$refs.dateCaption || el.classList.contains('hw-stack-spacer')) continue
+        const style = getComputedStyle(el)
+        used += el.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom)
+      }
+      // 可用高度按视口上限算，避免用当前栈高造成「长不高」的死循环
+      const available = Math.max(0, (window.innerHeight - 48) / zoom - used / zoom)
+      const want = today.offsetHeight / zoom
+      this.stackH = Math.max(0, Math.min(want, available))
+      const sections = [...stack.querySelectorAll('.hw-day-section')]
+      const last = [...sections].reverse().find((sec) => !sec.classList.contains('hw-day-section--empty')) || sections[sections.length - 1]
+      const lastH = last ? last.offsetHeight / zoom : 0
+      this.spacerH = Math.max(0, this.stackH - lastH)
+    },
+    setupStackObserver() {
+      this.teardownStackObserver()
+      const stack = this.$refs.stackEl
+      if (!stack) return
+      const col = stack.parentElement
+      this._stackObserver = new ResizeObserver(() => {
+        if (this._navAnim) return
+        this.measureStackHeight()
+      })
+      stack.querySelectorAll('.hw-day-section').forEach((section) => {
+        this._stackObserver.observe(section)
+      })
+      if (col) this._stackObserver.observe(col)
+      this._stackMutation = new MutationObserver(() => {
+        this.$nextTick(() => this.setupStackObserver())
+        this.measureStackHeight()
+      })
+      this._stackMutation.observe(stack, { childList: true })
+    },
+    teardownStackObserver() {
+      this._stackObserver?.disconnect()
+      this._stackObserver = null
+      this._stackMutation?.disconnect()
+      this._stackMutation = null
     },
     async loadStackDays() {
       const days = new Set()

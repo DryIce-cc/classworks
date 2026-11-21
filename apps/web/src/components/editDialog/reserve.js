@@ -66,7 +66,7 @@ export const reserveMethods = {
       const before = this.content
       this.chooseDay(word, chip.date)
       // 点的是正在编辑的那天 = 去掉日期，不算「预定」
-      if (chip.date === this.currentDate || this.content === before) return
+      if (chip.date === this.editingDate || this.content === before) return
       // 直接移动：标记刚落好，立刻就地落实（只搬这一天，不碰人工输入的标记），并导航到目标日
       await this.switchDate(chip.date, [chip.date])
       if (!this.dialogVisible) return
@@ -88,7 +88,7 @@ export const reserveMethods = {
   chooseDay(day, date) {
     const editor = this.getEditor()
     if (!editor) return
-    const strip = date === this.currentDate
+    const strip = date === this.editingDate
     if (this.selectedRange) {
       this.applySelectedDay(day, strip)
       return
@@ -110,7 +110,7 @@ export const reserveMethods = {
     if (strip) {
       const owner = headingAbove(this.content, this.currentLineStart)
       const ownerDate = resolveReserveDay(parseReserveLine(owner)?.word, this.todayString)
-      if (!ownerDate || ownerDate === this.currentDate) return
+      if (!ownerDate || ownerDate === this.editingDate) return
       if (this.mergeSelectedLines(day, true)) return
       const result = stripLineToEnd(this.content, this.currentLineStart)
       if (!result) return
@@ -146,7 +146,7 @@ export const reserveMethods = {
           range.start,
           range.end,
           this.todayString,
-          target || this.currentDate,
+          target || this.editingDate,
           strip,
         )
       : null

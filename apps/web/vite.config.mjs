@@ -240,6 +240,8 @@ export default defineConfig(({ command }) => ({
     legalComments: 'none',
   },
   server: {
+    // 绑到 0.0.0.0，让局域网内其他设备能访问开发服务器
+    host: '0.0.0.0',
     port: 3031,
   },
   css: {

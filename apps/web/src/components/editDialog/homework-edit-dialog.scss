@@ -50,7 +50,7 @@
   transition: opacity var(--motion-base) var(--ease-standard);
 }
 
-/* 多日编辑框栈：唯一的滚动区域；日期栏、附加科目、推荐面板、小键盘都在它外面 */
+/* 多日编辑框栈：唯一的滚动区域；标题粘滞吸顶，接近对齐点时磁吸帮它到位（不强制每段对齐） */
 .hw-stack {
   position: relative;
   display: flex;
@@ -60,6 +60,25 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
+  scroll-snap-type: y proximity;
+  /* 滚到两端别把外层卡片/页面一起带跑 */
+  overscroll-behavior: contain;
+}
+
+/* 导航期间空日期保留高度（不可见），保证滚动距离与动画；落位后再折叠 */
+.hw-stack--navigating .hw-day-section--empty .hw-day-label,
+.hw-stack--navigating .hw-day-section--empty .hw-day-section__body {
+  max-height: 9999px;
+  opacity: 0;
+}
+
+/* 导航期间关掉日期段落的高度/透明度过渡，避免滚动偏移漂移 */
+.hw-stack--navigating .hw-day-section {
+  transition: none;
+}
+
+.hw-stack-spacer {
+  flex: 0 0 auto;
 }
 
 .hw-stack::-webkit-scrollbar {
@@ -70,23 +89,94 @@
 .hw-day-section {
   width: 100%;
   flex: 0 0 auto;
+  scroll-snap-align: start;
+  /* 一次发力最多跨一天，避免滚轮/触控板一甩连过好几日，落点才有确定感 */
+  scroll-snap-stop: always;
+}
+
+.hw-day-label {
+  transition: max-height 0.18s ease, opacity 0.18s ease;
+  max-height: 40px;
+  overflow: hidden;
+  cursor: pointer;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding-bottom: 1px;
+  background: rgb(var(--v-theme-surface));
+  font-size: 0.8rem;
+  line-height: 2;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.7);
+  user-select: none;
+}
+
+.hw-day-section__body {
+  transition: max-height 0.18s ease, opacity 0.18s ease;
+  max-height: 9999px;
+  overflow: hidden;
+  width: 100%;
+}
+
+/* 空日期折叠为 0 高并渐隐，不占滚动空间、不留空白 */
+.hw-day-section--empty .hw-day-label,
+.hw-day-section--empty .hw-day-section__body {
+  max-height: 0;
+  min-height: 0;
+  opacity: 0;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+.hw-day-section--empty {
+  scroll-snap-align: none;
+  scroll-snap-stop: normal;
 }
 
 .hw-day-section :deep(.hw-field) {
   width: 100%;
 }
 
-/* 日期小标：标出每天编辑框的起点；当前所选那天用黄色凸显 */
+/* 日期小标：粘在栈顶；当前所选那天用黄色凸显。
+   行高与日期按钮一致（40px），文字垂直居中，这样标题和按钮同一行、正文又从这行下方开始不被按钮压住 */
 .hw-day-label {
-  font-size: 0.72rem;
-  line-height: 1.4;
+  cursor: pointer;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding-bottom: 1px;
+  background: rgb(var(--v-theme-surface));
+  font-size: 0.8rem;
+  /* 行高 40px 与按钮对齐不变，放大文字占位以压缩文字上下的留白（约少三分之一） */
+  line-height: 2;
   letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.7);
   user-select: none;
 }
 
-.hw-day-section--active .hw-day-label {
-  color: #ffeb3b;
+/* 过坎进度：只有吸顶那天会拿到非零 --day-cross，标题底部这道黄线随滚动生长，
+   让「还在当天 / 正在换天」在滚动过程中就看得见，不必等停稳 */
+.hw-day-label::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: calc(var(--day-cross, 0) * 100%);
+  background: rgba(255, 205, 80, 0.9);
+  pointer-events: none;
+}
+
+/* 已回到今天：吸顶标题换成暖色，给一个明确的落点信号 */
+.hw-day-section--anchor.hw-day-section--today > .hw-day-label {
+  color: rgba(255, 220, 130, 0.95);
 }
 
 /* 高度规则：今天保留 8em 的大空框；其余日期按正文自然高（内容行 + 末尾一行空行），
@@ -120,13 +210,29 @@
   min-height: 0;
 }
 
+/* 日期栏脱流浮在栈顶：滚动标题吸顶后与右侧按钮同一行 */
 .date-caption {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   font-size: 0.8rem;
   line-height: 1.5;
-  margin-bottom: 2px;
+  pointer-events: none;
+}
+
+/* 浮层本身不吃事件，按钮单独交还，否则挡住下面编辑框的点击 */
+.date-caption :deep(.v-btn),
+.date-caption :deep(.v-menu) {
+  pointer-events: auto;
+}
+
+/* 固定标题让位给栈内 sticky 标题：隐藏文字但保留占位，右边日期按钮不跟着挪 */
+.date-caption .day-label {
+  visibility: hidden;
 }
 
 /* 「编辑日期」小注释：绝对定位 + pointer-events:none，叠在正文上面 */
@@ -178,6 +284,7 @@
 
 /* min-width:0：否则推荐面板最后一行的小标题名会把这一栏顶宽；min-height:0 才能把高度让给栈 */
 .hw-editor-col {
+  position: relative; /* 日期栏浮层的定位基准 */
   display: flex;
   flex-direction: column;
   min-width: 0;

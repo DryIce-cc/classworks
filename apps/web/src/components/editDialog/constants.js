@@ -2,10 +2,10 @@
 
 // 点在这些元素上都不算「点空白」，别关面板
 export const INTERACTIVE_SELECTOR =
-  'button, a, input, textarea, select, [role="button"], .v-btn, .v-chip, .v-field, .v-list-item, .cm-gutters, .hwe-mark, .cm-content, .cm-editor, .cm-line'
+  'button, a, input, textarea, select, [role="button"], .v-btn, .v-chip, .v-field, .v-list-item, .cm-gutters, .hwe-mark, .cm-content, .cm-editor, .cm-line, .hw-day-label, .hw-day-section'
 // 缩放条 teleport 到 body 上，上面那份名单扫不到它
 export const ZOOM_BAR_SELECTOR = '.editor-zoom'
-export const FOCUS_KEEP_SELECTOR = '.cm-content, input, textarea, .v-btn, .v-chip, [role="button"]'
+export const FOCUS_KEEP_SELECTOR = '.cm-content, input, textarea, .v-btn, .v-chip, [role="button"], .hw-day-label'
 export const TAP_SLOP = 10
 // 贴着控件这么近以内也算点到了它（手抖容错，只给卡片里面）
 export const NEAR_PADDING = 15

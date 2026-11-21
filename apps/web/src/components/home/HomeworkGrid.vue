@@ -444,6 +444,8 @@ export default {
       // 点在编号上（文本不在正文里）或点到的不是文本节点：退回行首
       const inNumber = node?.parentElement?.classList?.contains?.('hw-num')
       if (inNumber || (node && !target.contains(node))) column = 0
+      // caretRangeFromPoint 有時回傳元素節點而非文字節點，offset 是子節點索引，不能當字元數用
+      if (node && node.nodeType !== 3 && !inNumber) column = target.textContent?.length ?? 0
       return { line, column }
     },
 

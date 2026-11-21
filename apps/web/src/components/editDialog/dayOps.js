@@ -43,13 +43,30 @@ export const dayOpsMethods = {
     this.renumberNow({ from: start + text.length })
   },
 
-  // 「未来」面板把自己当今天：上一天 = 昨天，下一天 = 明天
+  // 「<」/「>」：今天之后的日子（FUTURE 除外）只切一天不管有没有内容；今天及以前只跳有内容的日子
   shiftDate(offset) {
-    this.switchDate(shiftDateString(this.anchorDate, offset))
+    const from = this.editingDate
+    if (from && from >= this.todayString && from !== this.FUTURE_DAY) {
+      this.switchDate(shiftDateString(from, offset))
+      return
+    }
+    const stops = this.navStops
+    const index = stops.indexOf(from)
+    const target = offset < 0 ? stops[index - 1] : stops[index + 1]
+    if (!target) return
+    this.switchDate(target)
   },
 
   goToday() {
+    if (this.isToday) return
     this.switchDate(this.todayString)
+  },
+
+  // 有内容的日子；今天（今天可能还是空窗）也算合法停靠日
+  isContentDay(day) {
+    if (!day || day === this.FUTURE_DAY) return false
+    if (day === this.todayString) return true
+    return !!String(this.drafts[day] || '').trim()
   },
 
   selectDate(value) {
@@ -62,19 +79,23 @@ export const dayOpsMethods = {
     await this.settleReservations(settleOnly)
     this._navigatedDays = this._navigatedDays || new Set()
     this._navigatedDays.add(dateString)
+    // 立即反映到顶栏/日期选择器，避免滚动落位时才跳变
+    this.editDate = dateString
+    this.currentDate = dateString
     if (typeof this.loadStackDays === 'function') await this.loadStackDays()
     else await this.loadContent(dateString)
-    this.currentDate = dateString
-    // 目标编辑框滚到栈中间；焦点不抢滚动（滚动事件因 _stackTarget 被忽略）
-    this.$nextTick(() => this.scrollDayIntoView?.(dateString))
-    this.focusAndSync()
+    // 目标日标题滚到栈顶；滚动落位后再聚焦，避免 focus 的 scrollCaretIntoView 与栈滚动打架
+    this.$nextTick(async () => {
+      await this.scrollDayIntoView?.(dateString)
+      this.focusAndSync()
+    })
   },
 
   // 把手工写的预定标记落实到各个日期上，返回被搬进去的日期和它们的新正文；
   // only 传日期数组则只搬这些天的标记
   async settleReservations(only = null) {
-    // ownDate 传当前天：指回自己这天的标记就地规范化，不进 blocks
-    const { blocks, rest } = parseReservations(this.content, this.todayString, this.currentDate, only)
+    // ownDate 传正在编辑的那天：指回自己这天的标记就地规范化，不进 blocks
+    const { blocks, rest } = parseReservations(this.content, this.todayString, this.editingDate, only)
     if (!blocks.length) {
       if (rest !== this.content) {
         this.content = rest
