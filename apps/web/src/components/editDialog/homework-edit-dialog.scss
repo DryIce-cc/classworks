@@ -50,7 +50,7 @@
   transition: opacity var(--motion-base) var(--ease-standard);
 }
 
-/* 多日编辑框栈：唯一的滚动区域；标题粘滞吸顶，接近对齐点时磁吸帮它到位（不强制每段对齐） */
+/* 多日编辑框栈：唯一的滚动区域；标题粘滞吸顶，落点由 paging.js 按日期几何控制 */
 .hw-stack {
   position: relative;
   display: flex;
@@ -60,7 +60,8 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  scroll-snap-type: y proximity;
+  /* 触摸滚动交给浏览器原生处理；JS 只在快速滑动时触发「回今天」 */
+  touch-action: pan-y;
   /* 滚到两端别把外层卡片/页面一起带跑 */
   overscroll-behavior: contain;
 }
@@ -89,9 +90,6 @@
 .hw-day-section {
   width: 100%;
   flex: 0 0 auto;
-  scroll-snap-align: start;
-  /* 一次发力最多跨一天，避免滚轮/触控板一甩连过好几日，落点才有确定感 */
-  scroll-snap-stop: always;
 }
 
 .hw-day-label {
@@ -130,11 +128,6 @@
   margin: 0;
   padding: 0;
   pointer-events: none;
-}
-
-.hw-day-section--empty {
-  scroll-snap-align: none;
-  scroll-snap-stop: normal;
 }
 
 .hw-day-section :deep(.hw-field) {

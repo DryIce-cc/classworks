@@ -98,6 +98,10 @@
               @scroll="onStackScroll"
               @scrollend="onStackScrollEnd"
               @focusin="onStackFocusin"
+              @wheel="onStackWheel"
+              @touchstart.passive="onStackTouchStart"
+              @touchend.passive="onStackTouchEnd"
+              @touchcancel.passive="onStackTouchEnd"
             >
               <div
                 v-for="day in visibleDays"
@@ -266,6 +270,7 @@ import { numberingMethods } from '@/components/editDialog/numbering'
 import { coachMethods } from '@/components/editDialog/coach'
 import { editTextMethods } from '@/components/editDialog/editText'
 import { zoomMethods } from '@/components/editDialog/zoom'
+import { pagingMethods } from '@/components/editDialog/paging'
 
 export default {
   name: 'HomeworkEditDialog',
@@ -360,15 +365,10 @@ export default {
     // 导航平滑滚动期间不理会滚动事件（否则滚到一半就把日期改掉）
     this._navAnim = false
     this._navTimer = 0
-    this._snapTimer = 0
-    // 滚动过程中的速度/锚点，用于过坎反馈和停稳后的落位判定
     this._stackScrollRaf = 0
-    this._lastScrollTop = 0
-    this._lastScrollTime = 0
-    this._scrollVelocity = 0
     this._anchorSec = null
     this._crossSec = null
-    this._settling = false
+    this.initPagingState()
     this._stackObserver = null
     this._stackMutation = null
     // 初始打开不做折叠动画：enter 把高度设 0 会让栈高测量读到 0 而定位失败。定位完成后才置 true
@@ -400,10 +400,10 @@ export default {
     this.stopHoldRepeat()
     this.detachArrowScroll()
     this.teardownStackObserver()
+    this.teardownPaging()
     if (this._stackScrollRaf) cancelAnimationFrame(this._stackScrollRaf)
     window.clearTimeout(this._zoomFocusTimer)
     window.clearTimeout(this._navTimer)
-    window.clearTimeout(this._snapTimer)
     document.removeEventListener('pointerdown', this.handlePressStart, true)
     document.removeEventListener('pointerup', this.handlePressEnd, true)
     document.removeEventListener('pointercancel', this.cancelPress, true)
@@ -673,6 +673,7 @@ export default {
     ...coachMethods,
     ...editTextMethods,
     ...zoomMethods,
+    ...pagingMethods,
 
     // 打开后逐帧等待布局稳定再定位（CodeMirror 高度异步稳定，单点测量太早）
     settleOpenPosition(day, tries) {
@@ -816,13 +817,13 @@ export default {
     dayLabel(day) {
       return day === FUTURE_DAY ? '未来的作业' : `${formatDayName(day)}的作业`
     },
-    // 把目标日的标题滚到栈顶。优先用浏览器原生平滑滚动（通用、bug 少），避免自定义
-    // rAF 与 CSS scroll-snap 互相打架导致的闪/跳。instant=打开时瞬时到位。
+    // 把目标日的标题滚到栈顶，走浏览器原生平滑滚动。instant=打开时瞬时到位。
     // 返回 Promise，调用方可等滚动落位后再聚焦，避免 focus() 的 scrollCaretIntoView
     // 与栈滚动互相干扰。
     scrollDayIntoView(day, instant = false) {
       const stack = this.$refs.stackEl
       if (!stack || !day) return Promise.resolve()
+      this.cancelPageAnim()
       this._navAnim = true
       let tries = 0
       const locate = () => {
@@ -842,12 +843,8 @@ export default {
         const max = Math.max(0, stack.scrollHeight - stack.clientHeight)
         const target = Math.max(0, Math.min(el.offsetTop, max))
         // 收尾：导航结束（无论瞬时落地还是平滑滚动完）统一复位状态，避免各路径行为不一致
-        const prevSnap = stack.style.scrollSnapType
-        stack.style.scrollSnapType = 'none'
         const settle = () => {
           this._navAnim = false
-          // 滚动期间临时关掉 CSS snap，落地后再恢复，避免 snap 与平滑滚动互相抢
-          stack.style.scrollSnapType = prevSnap || ''
           this.syncStickyDate()
           if (day) this.currentDate = day
         }
@@ -896,6 +893,7 @@ export default {
       const sections = [...stack.querySelectorAll('.hw-day-section')]
       let day = ''
       let anchor = null
+      const view = stack.clientHeight
       for (const section of sections) {
         if (section.offsetTop > scrollTop + 8) break
         if (section.classList.contains('hw-day-section--empty')) continue
@@ -912,139 +910,6 @@ export default {
       anchor?.classList.add('hw-day-section--anchor')
       this._anchorSec = anchor
       if (day && day !== this.currentDate) this.currentDate = day
-    },
-    // 段落几何：空日折叠为 0 高，不参与落点判定；今天即使暂时空着也占高度，要算进去
-    readStackGeometry() {
-      const stack = this.$refs.stackEl
-      if (!stack) return null
-      const nodes = [...stack.querySelectorAll('.hw-day-section')]
-        .filter((el) => !el.classList.contains('hw-day-section--empty'))
-      if (!nodes.length) return null
-      const view = stack.clientHeight
-      const top = stack.scrollTop
-      const max = Math.max(0, stack.scrollHeight - view)
-      let index = 0
-      for (let i = 0; i < nodes.length; i++) {
-        if (nodes[i].offsetTop > top + 8) break
-        index = i
-      }
-      const sections = nodes.map((el, i) => {
-        const t = el.offsetTop
-        const h = el.offsetHeight
-        const tall = h > view + 1
-        // 长日的「仍吸顶」最远位置是它底边贴住视口底；短日只有标题吸顶一个落点
-        const pin = tall ? Math.max(t, Math.min(t + h - view, max)) : Math.min(t, max)
-        const pinNext = i + 1 < nodes.length ? Math.min(nodes[i + 1].offsetTop, max) : pin
-        return { el, day: el.dataset.date, top: t, height: h, tall, pin, pinNext }
-      })
-      return { stack, sections, index, view, top, max }
-    },
-    // 滚动中的过坎反馈：0 = 稳在当天，1 = 下一天即将吸顶。直接写 DOM，不走响应式每帧重渲染
-    updateStackCrossFeedback() {
-      if (this._navAnim) return
-      const geom = this.readStackGeometry()
-      const sec = geom?.sections[geom.index]
-      if (!sec) return
-      if (this._crossSec && this._crossSec !== sec.el) {
-        this._crossSec.style.removeProperty('--day-cross')
-      }
-      this._crossSec = sec.el
-      const span = sec.pinNext - sec.pin
-      const cross = span > 2 && geom.top > sec.pin - 2
-        ? Math.max(0, Math.min(1, (geom.top - sec.pin) / span))
-        : 0
-      sec.el.style.setProperty('--day-cross', cross.toFixed(3))
-    },
-    clearStackCrossFeedback() {
-      this._crossSec?.style.removeProperty('--day-cross')
-      this._crossSec = null
-    },
-    // 停稳纠偏：短日只许吸顶；长日内部自由滚，一旦越过底边就二选一——进下一天或弹回当天
-    settleStackPosition() {
-      if (this._navAnim || this._settling) return
-      const geom = this.readStackGeometry()
-      if (!geom) return
-      const sec = geom.sections[geom.index]
-      if (!sec) return
-      // 长日内部（标题仍吸顶的那一段）完全不干预，否则会破坏「当天内自由滚」
-      if (sec.tall && geom.top < sec.pin - 2) return
-      const span = sec.pinNext - sec.pin
-      let target = sec.pin
-      if (span > 2) {
-        const p = Math.max(0, Math.min(1, (geom.top - sec.pin) / span))
-        // 速度只在刚停下的瞬间有效，久了按 0 处理；向下滑更容易过坎，向上滑更容易弹回
-        const age = performance.now() - this._lastScrollTime
-        const v = age > 120 ? 0 : this._scrollVelocity
-        const bias = Math.max(-0.25, Math.min(0.25, v * 0.12))
-        target = p > 0.5 - bias ? sec.pinNext : sec.pin
-      }
-      target = Math.max(0, Math.min(target, geom.max))
-      if (Math.abs(geom.top - target) <= 2) {
-        this.clearStackCrossFeedback()
-        return
-      }
-      this.animateStackTo(target)
-    },
-    // 轻量落位动画：只动 scrollTop，不重做空日折叠/日期导航那套重活
-    animateStackTo(target) {
-      const stack = this.$refs.stackEl
-      if (!stack) return
-      this._settling = true
-      const prevSnap = stack.style.scrollSnapType
-      stack.style.scrollSnapType = 'none'
-      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      let done = false
-      const finish = () => {
-        if (done) return
-        done = true
-        stack.removeEventListener('scrollend', onEnd)
-        window.clearTimeout(fallback)
-        stack.style.scrollSnapType = prevSnap || ''
-        this._settling = false
-        this.clearStackCrossFeedback()
-        this.syncStickyDate()
-      }
-      const onEnd = () => finish()
-      stack.addEventListener('scrollend', onEnd, { once: true })
-      const fallback = window.setTimeout(finish, reduce ? 0 : 520)
-      stack.scrollTo({ top: target, behavior: reduce ? 'auto' : 'smooth' })
-    },
-    // 用户滚动：记录速度、更新过坎反馈；落点纠偏交给 scrollend 或静止兜底
-    onStackScroll() {
-      if (this._navAnim) return
-      const stack = this.$refs.stackEl
-      if (!stack) return
-      const top = stack.scrollTop
-      const now = performance.now()
-      // 自纠偏期间不算速度、也不再排队新的落位，但进度条继续跟着回位动画走
-      if (!this._settling) {
-        const dt = now - this._lastScrollTime
-        if (dt > 0 && dt < 200) {
-          const v = (top - this._lastScrollTop) / dt
-          this._scrollVelocity = this._scrollVelocity * 0.55 + v * 0.45
-        }
-        this._lastScrollTop = top
-        this._lastScrollTime = now
-      }
-
-      this.syncStickyDate()
-      if (!this._stackScrollRaf) {
-        this._stackScrollRaf = requestAnimationFrame(() => {
-          this._stackScrollRaf = 0
-          this.updateStackCrossFeedback()
-        })
-      }
-      if (!this._settling) {
-        // 部分浏览器不触发 scrollend，静止 160ms 后兜底跑一次落位规则
-        window.clearTimeout(this._snapTimer)
-        this._snapTimer = window.setTimeout(() => this.settleStackPosition(), 160)
-      }
-    },
-    onStackScrollEnd() {
-      window.clearTimeout(this._snapTimer)
-      // _navAnim 由 scrollDayIntoView 收尾，自纠偏的 scrollend 由 animateStackTo 收尾
-      if (this._navAnim || this._settling) return
-      this.settleStackPosition()
     },
     // 点进别的编辑框：写入目标跟着焦点走，日期栏/高亮也跟过去
     onStackFocusin(event) {
