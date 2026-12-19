@@ -43,10 +43,12 @@ export const dayOpsMethods = {
     this.renumberNow({ from: start + text.length })
   },
 
-  // 「<」/「>」：今天之后的日子（FUTURE 除外）只切一天不管有没有内容；今天及以前只跳有内容的日子
+  // 「<」/「>」：今天之后的日子（FUTURE 除外）只切一天不管有没有内容；今天往前只跳有内容的日子，
+  // 今天往后进逐日规划才切一天——所以从今天按「<」要走停靠点，不能落进昨天的空日子
   shiftDate(offset) {
     const from = this.editingDate
-    if (from && from >= this.todayString && from !== this.FUTURE_DAY) {
+    if (from && from !== this.FUTURE_DAY
+      && (from > this.todayString || (offset > 0 && from === this.todayString))) {
       this.switchDate(shiftDateString(from, offset))
       return
     }
@@ -84,9 +86,13 @@ export const dayOpsMethods = {
     this.currentDate = dateString
     if (typeof this.loadStackDays === 'function') await this.loadStackDays()
     else await this.loadContent(dateString)
-    // 目标日标题滚到栈顶；滚动落位后再聚焦，避免 focus 的 scrollCaretIntoView 与栈滚动打架
+    // 切换日期后开场带来的精确光标作废，落点改回新的一天末尾
+    this._pendingCaret = null
+    // 目标日标题滚到栈顶后再聚焦，避免 focus 的 scrollCaretIntoView 与栈滚动打架；
+    // 动画被新的导航顶掉时 editDate 已经变了，这次聚焦别再抢
     this.$nextTick(async () => {
       await this.scrollDayIntoView?.(dateString)
+      if (!this.dialogVisible || this.editDate !== dateString) return
       this.focusAndSync()
     })
   },

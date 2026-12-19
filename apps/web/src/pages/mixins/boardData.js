@@ -30,6 +30,20 @@ export default {
       this.state.availableSubjects = snapshot.subjects
     },
 
+    // 启动时把存档里全部日期登记在册：展示板往前导航只跳有作业的日子，
+    // 不能靠「当前天 + 未来天读到过」拼停靠点（那样从没读过的过去日子全不在册）
+    async refreshStoredDates() {
+      try {
+        const res = await dataProvider.loadKeys({ limit: 1000 })
+        if (!res.ok || !Array.isArray(res.data)) return
+        for (const ds of res.data.map(dayFromKey)) {
+          if (ds) this.storedDates.add(ds)
+        }
+      } catch (error) {
+        console.warn('登记存档日期失败:', error)
+      }
+    },
+
     async readSnapshot(dateString) {
       const response = await dataProvider.loadData(dayDataKey(dateString))
       let boardData = { homework: {} }

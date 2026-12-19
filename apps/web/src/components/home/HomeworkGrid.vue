@@ -446,6 +446,22 @@ export default {
       if (inNumber || (node && !target.contains(node))) column = 0
       // caretRangeFromPoint 有時回傳元素節點而非文字節點，offset 是子節點索引，不能當字元數用
       if (node && node.nodeType !== 3 && !inNumber) column = target.textContent?.length ?? 0
+      // 点在行末空白不算点中这一行：caretRangeFromPoint 会把行末以外的点击吸附到行末，
+      // 看起来就像点在了最后一个字的结尾。拿点击点和最后一个字的实际右边界比，
+      // 超出容差（半个字宽，封顶 10px）的是随手点空白，回 null 让面板落末尾空行；
+      // 真点在字尾边界附近的才落到行末
+      const bodyNode = [...target.childNodes].find((n) => n.nodeType === 3 && n.textContent)
+      if (bodyNode && !inNumber && column >= bodyNode.textContent.length) {
+        const lastChar = document.createRange()
+        lastChar.setStart(bodyNode, bodyNode.textContent.length - 1)
+        lastChar.setEnd(bodyNode, bodyNode.textContent.length)
+        const rects = lastChar.getClientRects()
+        const lastRect = rects[rects.length - 1] || lastChar.getBoundingClientRect()
+        if (lastRect?.width > 0) {
+          const tolerance = Math.max(2, Math.min(10, lastRect.width / 2))
+          if (x > lastRect.right + tolerance) return null
+        }
+      }
       return { line, column }
     },
 

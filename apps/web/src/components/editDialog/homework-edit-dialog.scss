@@ -50,7 +50,7 @@
   transition: opacity var(--motion-base) var(--ease-standard);
 }
 
-/* 多日编辑框栈：唯一的滚动区域；标题粘滞吸顶，落点由 paging.js 按日期几何控制 */
+/* 多日编辑框栈：唯一的滚动区域；标题粘滞吸顶，滚动全走浏览器原生 */
 .hw-stack {
   position: relative;
   display: flex;
@@ -60,26 +60,9 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  /* 触摸滚动交给浏览器原生处理；JS 只在快速滑动时触发「回今天」 */
   touch-action: pan-y;
   /* 滚到两端别把外层卡片/页面一起带跑 */
   overscroll-behavior: contain;
-}
-
-/* 导航期间空日期保留高度（不可见），保证滚动距离与动画；落位后再折叠 */
-.hw-stack--navigating .hw-day-section--empty .hw-day-label,
-.hw-stack--navigating .hw-day-section--empty .hw-day-section__body {
-  max-height: 9999px;
-  opacity: 0;
-}
-
-/* 导航期间关掉日期段落的高度/透明度过渡，避免滚动偏移漂移 */
-.hw-stack--navigating .hw-day-section {
-  transition: none;
-}
-
-.hw-stack-spacer {
-  flex: 0 0 auto;
 }
 
 .hw-stack::-webkit-scrollbar {
@@ -93,7 +76,6 @@
 }
 
 .hw-day-label {
-  transition: max-height 0.18s ease, opacity 0.18s ease;
   max-height: 40px;
   overflow: hidden;
   cursor: pointer;
@@ -113,13 +95,12 @@
 }
 
 .hw-day-section__body {
-  transition: max-height 0.18s ease, opacity 0.18s ease;
   max-height: 9999px;
   overflow: hidden;
   width: 100%;
 }
 
-/* 空日期折叠为 0 高并渐隐，不占滚动空间、不留空白 */
+/* 空日期折叠为 0 高，不占滚动空间、不留空白；高度变化即时生效，瞬时导航的落点才不漂移 */
 .hw-day-section--empty .hw-day-label,
 .hw-day-section--empty .hw-day-section__body {
   max-height: 0;
@@ -152,19 +133,6 @@
   letter-spacing: 0.04em;
   color: rgba(255, 255, 255, 0.7);
   user-select: none;
-}
-
-/* 过坎进度：只有吸顶那天会拿到非零 --day-cross，标题底部这道黄线随滚动生长，
-   让「还在当天 / 正在换天」在滚动过程中就看得见，不必等停稳 */
-.hw-day-label::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 2px;
-  width: calc(var(--day-cross, 0) * 100%);
-  background: rgba(255, 205, 80, 0.9);
-  pointer-events: none;
 }
 
 /* 已回到今天：吸顶标题换成暖色，给一个明确的落点信号 */

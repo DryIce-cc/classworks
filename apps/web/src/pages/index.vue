@@ -297,11 +297,9 @@ export default {
     },
     // 停靠点之前还有更早的停靠日：才允许往上一天（今天之前没有内容就禁用）
     canGoPrev() {
-      // const from = this.state.dateString
-      // if (from && from > this.todayString && from !== FUTURE_DAY) return true
-      // return this.boardNavIndex > 0
-      // TODO
-      return true
+      const from = this.state.dateString
+      if (from && from > this.todayString && from !== FUTURE_DAY) return true
+      return this.boardNavIndex > 0
     },
     // 还有更晚的停靠日：才允许往下一天（未来之后没有内容就禁用）
     canGoNext() {
@@ -396,6 +394,7 @@ export default {
 
     async initializeData() {
       this.resolveViewDate()
+      await this.refreshStoredDates()
       await this.commitSnapshot(this.state.dateString)
     },
 
@@ -472,8 +471,10 @@ export default {
 
     async navigateDay(offset) {
       const from = this.state.dateString
-      // 今天之后的日子（FUTURE 除外）：只切一天不管有没有内容；今天及以前只跳有内容的日子
-      if (from && from >= this.todayString && from !== FUTURE_DAY) {
+      // 今天之后的日子（FUTURE 除外）：只切一天不管有没有内容；今天往前只跳有内容的日子，
+      // 今天往后进逐日规划才切一天——从今天按「<」不能落进昨天的空日子
+      if (from && from !== FUTURE_DAY
+        && (from > this.todayString || (offset > 0 && from === this.todayString))) {
         await this.handleDateSelect(parseDateString(shiftDateString(from, offset)))
         return
       }

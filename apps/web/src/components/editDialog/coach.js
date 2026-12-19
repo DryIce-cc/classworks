@@ -35,6 +35,26 @@ export const coachMethods = {
     this.updateArrow()
   },
 
+  // 按给定的正文偏移把当前行摆好（面板层级跟着当前行算）。开窗时编辑器还没聚焦、
+  // 光标还没落位，先摆这一手，避免动画露出来时面板停在上次会话那一行上闪一下
+  markCaretAt(content, offset) {
+    const text = content ?? ''
+    const at = Math.max(0, Math.min(Number(offset) || 0, text.length))
+    const { text: line, start, end, index } = lineAt(text, at)
+    this.currentLine = line
+    this.currentLineIndex = index
+    this.currentLineStart = start
+    this.currentLineEnd = end
+    this.selectedRange = null
+    this.hasSelection = false
+    const map = this.listMap
+    const prefix = (map.lines[index]?.length ?? 0) - (map.bodies[index]?.length ?? 0)
+    this.caretInLine = Math.max(
+      0,
+      Math.min(at - start - prefix, map.bodies[index]?.length ?? 0),
+    )
+  },
+
   // 挂一条行提示；存的是挂上那一刻的光标和正文，之后拿它们比
   showCoach(type, line, top, bottom) {
     const sel = this.getEditor()?.getSelection?.()

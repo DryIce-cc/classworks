@@ -111,6 +111,8 @@ export const pressMethods = {
       await this.settleReservations()
       const entries = this.changedDrafts()
       if (entries.length) this.$emit('save', entries)
+      // 改过的日子存档已变：作废它们的底稿缓存，下次开窗重读这几天（其余日子缓存留着加快开窗）
+      for (const entry of entries) delete this._baseCache?.[entry.dateString]
       await this.playCloseMorph()
     } finally {
       this._closing = false
