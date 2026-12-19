@@ -125,7 +125,8 @@ export function handleUpdate(ctx, update) {
   if (update.view.composing) {
     ctx.composingUpdates.push(update)
     if (ctx.composingDoc === null) {
-      ctx.composingDoc = update.startState.doc.toString()
+      // 存 Text 原样：收尾对账要按行查旧文档（lineAt / invert 都认 Text），存字符串会抛错中断最终提交的同步
+      ctx.composingDoc = update.startState.doc
       const caret = view.state.doc.lineAt(view.state.selection.main.head)
       ctx.compositionStartEmptyLine = caret.text.trim() === '' ? caret.number - 1 : -1
     }
