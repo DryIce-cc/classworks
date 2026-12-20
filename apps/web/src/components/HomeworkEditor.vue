@@ -8,17 +8,21 @@ import { EditorSelection, EditorState, Prec } from '@codemirror/state'
 import { EditorView, gutter, keymap } from '@codemirror/view'
 import { defaultKeymap, deleteCharBackward, history, historyKeymap } from '@codemirror/commands'
 import {
+  LINE_NONE,
+  LINE_NUMBER,
   LINE_REFUSED,
   lineMetaOf,
   lineStateField,
   setAllLineMeta,
+  setLineMeta,
   bodyOffset,
   joinedValue,
   parseStorage,
 } from '@/components/editor/lineState'
+import { withTrailingBlankLine } from '@/utils/homeworkText'
 import { createEditorCtx, fromOutside } from '@/components/editor/context'
 import { handleUpdate, flushCompositionSettle, selectionPayload } from '@/components/editor/settle'
-import { createDecorationPlugin, cellFor, getOtherDayBlocks as getOtherDayBlocksOf } from '@/components/editor/decorations'
+import { createDecorationPlugin, cellFor } from '@/components/editor/decorations'
 import { handleKeydown, enterAt, deleteAt } from '@/components/editor/keyboard'
 import { toggleLineAt } from '@/components/editor/lineToggle'
 import { clipboardFromSelection, pasteText as pasteTextOf, pasteFromClipboardEvent } from '@/components/editor/clipboard'
@@ -26,7 +30,7 @@ import { clipboardFromSelection, pasteText as pasteTextOf, pasteFromClipboardEve
 const props = defineProps({
   // 存储文本（含「N. 」编号、「#」标题记号）
   modelValue: { type: String, default: '' },
-  // 正在编辑的是哪一天（YYYYMMDD），黄线判断用
+  // 正在编辑的是哪一天（YYYYMMDD）
   ownDate: { type: String, default: '' },
 })
 const emit = defineEmits(['update:modelValue', 'selection-change', 'coach'])
@@ -42,7 +46,7 @@ ctx.ownDate = props.ownDate
 watch(() => props.ownDate, (value) => { ctx.ownDate = value })
 
 onMounted(() => {
-  const parsed = parseStorage(props.modelValue ?? '')
+  const parsed = parseStorage(withTrailingBlankLine(props.modelValue ?? ''))
   view = new EditorView({
     state: EditorState.create({
       doc: parsed.doc,
@@ -52,6 +56,11 @@ onMounted(() => {
         Prec.high(
           EditorView.domEventHandlers({
             keydown: (event, view) => handleKeydown(ctx, event, view),
+            compositionstart: (_event, view) => {
+              // 记下开始组字的空行，写入拼音后立即补上实际编号。
+              const line = view.state.doc.lineAt(view.state.selection.main.head)
+              ctx.compositionStartEmptyLine = line.text.trim() ? -1 : line.number - 1
+            },
             compositionend: () => {
               setTimeout(() => flushCompositionSettle(ctx), 0)
             },
@@ -61,11 +70,19 @@ onMounted(() => {
           }),
         ),
         EditorView.lineWrapping,
+        EditorState.transactionExtender.of((tr) => {
+          const index = ctx.compositionStartEmptyLine
+          if (index < 0 || !tr.docChanged || !tr.isUserEvent('input.type.compose')) return null
+          if (lineMetaOf(tr.startState, index) !== LINE_NONE) return null
+          if (index >= tr.newDoc.lines || !tr.newDoc.line(index + 1).text.trim()) return null
+          return { effects: setLineMeta.of({ fromLine: index, metas: [LINE_NUMBER] }) }
+        }),
         createDecorationPlugin(ctx),
         gutter({
           class: 'hwe-gutter',
-          lineMarker: (v, block) => cellFor(ctx, v, block),
+          lineMarker: cellFor,
           lineMarkerChange: (update) =>
+            update.focusChanged ||
             update.selectionSet ||
             update.docChanged ||
             update.startState.field(lineStateField) !== update.state.field(lineStateField),
@@ -101,8 +118,12 @@ watch(
   () => props.modelValue,
   (value) => {
     if (!view) return
-    const next = value ?? ''
-    if (next === joinedValue(view.state)) return
+    const incoming = value ?? ''
+    const current = joinedValue(view.state)
+    // 组字中的末行暂不补空行。父组件回传同一份草稿时保留输入法的组字范围。
+    if (incoming === current) return
+    const next = withTrailingBlankLine(incoming)
+    if (next === current) return
     const parsed = parseStorage(next)
     ctx.lastEmitted = next
     view.dispatch({
@@ -127,7 +148,7 @@ function getSelection() {
 
 function setValue(text, range) {
   if (!view) return
-  const next = text ?? ''
+  const next = withTrailingBlankLine(text ?? '')
   const parsed = parseStorage(next)
   ctx.lastEmitted = next
   view.dispatch({
@@ -209,9 +230,6 @@ async function pasteText(text) {
   return pasteTextOf(ctx, text)
 }
 
-function getOtherDayBlocks() {
-  return getOtherDayBlocksOf(ctx)
-}
 
 function getJustCreatedLine() {
   return ctx.justCreatedLine
@@ -239,7 +257,6 @@ defineExpose({
   pasteText,
   getCaretRect,
   getLineRect,
-  getOtherDayBlocks,
   getJustCreatedLine,
 })
 </script>

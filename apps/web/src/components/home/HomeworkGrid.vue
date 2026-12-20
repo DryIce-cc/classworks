@@ -1,7 +1,7 @@
 <template>
   <div
     class="grid-body"
-    :class="{ 'grid-body-pending': bodyHidden, 'grid-resizing': resizing, 'grid-live': paused }"
+    :class="{ 'grid-body--past': dayKey && dayKey < todayString, 'grid-body-pending': bodyHidden, 'grid-resizing': resizing, 'grid-live': paused }"
   >
     <div
       ref="gridContainer"
@@ -26,7 +26,7 @@
             rounded="md"
             @click="openCard(item, $event)"
           >
-            <v-card-title class="hw-card-title" :class="{ 'hw-card-title--other': titleOther(item) }" :style="contentStyle">
+            <v-card-title class="hw-card-title" :style="contentStyle">
               <span class="hw-card-subject">{{ item.name }}</span>
               <span v-if="titleHeading(item)" class="segment-label hw-card-heading">
                 <span class="label-name">
@@ -42,8 +42,8 @@
                 @click.stop="openDay(item, day, $event)"
               >
                 <template v-for="(block, bi) in day.blocks" :key="bi">
-                  <v-divider v-if="di > 0 || bi > 0" class="hw-divider" :class="{ 'hw-divider--with-heading': !block.inTitle && !!(day.date || block.custom), 'hw-divider--other': block.other && day.blocks[bi - 1]?.other && block.run === day.blocks[bi - 1]?.run }" />
-                  <div class="hw-block" :class="{ 'hw-block--other': block.other }">
+                  <v-divider v-if="di > 0 || bi > 0" class="hw-divider" :class="{ 'hw-divider--with-heading': !block.inTitle && !!(day.date || block.custom) }" />
+                  <div class="hw-block">
                     <div v-if="!block.inTitle && (day.date || block.custom)" class="segment-label" :data-line="block.headingLine">
                       <span class="label-date">{{ day.date }}</span>
                       <span class="label-de">{{ day.date ? '的' : '' }}</span>
@@ -465,9 +465,9 @@ export default {
       return { line, column }
     },
 
-    // 截图取景范围只到卡片区
+    // 只取已落位的作业卡片，跳过还在退场的卡片
     captureCards() {
-      return captureElement(this.$refs.gridContainer)
+      return captureElement(this.$refs.gridContainer, '.grid-item:not(.grid-item-unplaced, .grid-leave-active)')
     },
 
     shouldHideEmptySubjects() {

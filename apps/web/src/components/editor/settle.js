@@ -1,8 +1,10 @@
 // 空行 ↔ 有字的对账、手敲记号的领养、更新收尾
+import { Transaction } from '@codemirror/state'
 import {
   LINE_NONE,
   LINE_NUMBER,
   LINE_HEADING,
+  lineMetaOf,
   lineStateField,
   setAllLineMeta,
   setLineMeta,
@@ -80,6 +82,17 @@ function settleBlanksFromUpdate(ctx, update) {
   settleBlanks(ctx, update.startState.doc, update.changes)
 }
 
+function keepTrailingBlankLine(view) {
+  const { state } = view
+  const last = state.doc.line(state.doc.lines)
+  if (!last.text.trim() && lineMetaOf(state, last.number - 1) !== LINE_HEADING) return
+  view.dispatch({
+    changes: { from: last.to, insert: '\n' },
+    effects: setLineMeta.of({ fromLine: last.number, metas: [LINE_NONE] }),
+    annotations: [fromOutside.of(true), Transaction.addToHistory.of(false)],
+  })
+}
+
 // 组字结束后补一次收尾
 export function flushCompositionSettle(ctx) {
   const view = ctx.view
@@ -94,6 +107,7 @@ export function flushCompositionSettle(ctx) {
   ctx.composingUpdates = []
   if (changes) settleBlanks(ctx, oldDoc, changes)
   adoptTypedMarkers(ctx)
+  keepTrailingBlankLine(view)
 }
 
 export function selectionPayload(ctx) {
@@ -127,10 +141,9 @@ export function handleUpdate(ctx, update) {
     if (ctx.composingDoc === null) {
       // 存 Text 原样：收尾对账要按行查旧文档（lineAt / invert 都认 Text），存字符串会抛错中断最终提交的同步
       ctx.composingDoc = update.startState.doc
-      const caret = view.state.doc.lineAt(view.state.selection.main.head)
-      ctx.compositionStartEmptyLine = caret.text.trim() === '' ? caret.number - 1 : -1
     }
   } else if (ctx.composingDoc !== null) {
+    if (update.docChanged) ctx.composingUpdates.push(update)
     flushCompositionSettle(ctx)
   } else if (
     update.docChanged &&
@@ -139,6 +152,10 @@ export function handleUpdate(ctx, update) {
   ) {
     settleBlanksFromUpdate(ctx, update)
     adoptTypedMarkers(ctx)
+  }
+  if (!view.composing && (update.docChanged ||
+    update.startState.field(lineStateField) !== update.state.field(lineStateField))) {
+    keepTrailingBlankLine(view)
   }
   const value = joinedValue(view.state)
   if (value !== ctx.lastEmitted) {

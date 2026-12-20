@@ -12,3 +12,7 @@ const distDir = path.resolve(scriptDir, '..', 'dist')
 
 fs.copyFileSync(path.join(distDir, 'index.html'), path.join(distDir, '404.html'))
 console.log('已生成 dist/404.html（GitHub Pages 单页应用回退）。')
+
+const demoDir = path.join(distDir, 'demo')
+fs.mkdirSync(demoDir, { recursive: true })
+fs.copyFileSync(path.join(distDir, 'index.html'), path.join(demoDir, 'index.html'))

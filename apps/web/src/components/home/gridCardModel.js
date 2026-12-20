@@ -2,8 +2,6 @@
 import { splitContent } from '@/utils/homeworkList'
 import { parseHeadingLine } from '@/utils/homeworkReserve'
 import { isBodyLine, isHeadingLine } from '@/utils/homeworkText'
-import { toDateString } from '@/utils/date'
-import { otherDayRuns } from '@/utils/otherDayRuns'
 
 // 一个序号占多宽（em）。宁可让框比字宽一点，也不能让序号折行
 function numColEm(number) {
@@ -55,24 +53,11 @@ export const cardModelMethods = {
   buildDays(item) {
     const days = []
     const segments = item.segments || []
-    const today = this.todayString || toDateString(new Date())
     const parsed = this.parsedSegments(item)
     for (let index = 0; index < segments.length; index++) {
       const segment = segments[index]
-      const rawLines = String(segment.content ?? '')
-        .replace(/\r\n?/g, '\n')
-        .split('\n')
-      // 卡片语义：这一段的默认归属日就是 segment.dateString
-      const otherRuns = otherDayRuns(rawLines, this.dayKey || today, segment.dateString)
-      const runAt = (line) => {
-        for (let r = 0; r < otherRuns.length; r++) {
-          if (line >= otherRuns[r].from && line <= otherRuns[r].to) return r
-        }
-        return -1
-      }
       const blocks = (parsed[index] || []).map((para, paraIndex) => {
         const head = para.heading || { day: '', gap: '', title: '作业' }
-        const run = runAt(para.startLine)
         return {
           custom: para.heading !== null,
           auto: para.heading === null,
@@ -83,8 +68,6 @@ export const cardModelMethods = {
           headingLine: para.startLine,
           // 首段的 # 行标题已并到科目名后面，不再重复出小标题
           inTitle: index === 0 && paraIndex === 0 && (para.heading !== null || !!segment.label),
-          other: run !== -1,
-          run,
         }
       })
       const visible = blocks.filter((block) => block.lines.length || block.custom)
@@ -120,19 +103,6 @@ export const cardModelMethods = {
     const parsed = this.parsedSegments(item)
     const first = parsed[0]?.[0]
     return !first?.heading && !!item.segments?.[0]?.label
-  },
-
-  titleOther(item) {
-    const parsed = this.parsedSegments(item)
-    const first = parsed[0]?.[0]
-    if (!first || !this.titleHeading(item)) return false
-    const segment = item.segments?.[0]
-    const lines = String(segment?.content ?? '')
-      .replace(/\r\n?/g, '\n')
-      .split('\n')
-    return otherDayRuns(lines, this.dayKey || this.todayString, segment?.dateString).some(
-      (run) => first.startLine >= run.from && first.startLine <= run.to,
-    )
   },
 
   // 正常走 parsedCards 缓存；缓存里没有就现解析兜底

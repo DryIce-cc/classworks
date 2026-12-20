@@ -1,5 +1,4 @@
 // 板子数据链路：读存档、落盘、保存/预览、截图核对
-import dataProvider from '@/utils/dataProvider'
 import {
   buildSegments as buildSubjectSegments,
   storedSubjectNames as collectStoredSubjectNames,
@@ -15,11 +14,16 @@ export default {
   created() {
     // 正在写盘的日期，避免同一天并发写
     this.pendingSaves = new Set()
-    // 确认读到过存档的日期。删空记录前必须先在册，不然会把没读出来的内容一起抹掉
-    this.storedDates = new Set()
   },
 
   methods: {
+    // 这天的存档是否真有作业内容（遗留空壳/空记录不算）
+    dayHasContent(data) {
+      const homework = data?.homework || data || {}
+      if (!homework || typeof homework !== 'object') return false
+      return Object.values(homework).some((entry) => entry?.content?.trim())
+    },
+
     // 一次换天要改的东西（当天作业、后续日期、科目表）先全部读到局部变量，
     // 最后在同一个同步块里提交，避免中间那版错位
     async commitSnapshot(dateString) {
@@ -30,35 +34,49 @@ export default {
       this.state.availableSubjects = snapshot.subjects
     },
 
-    // 启动时把存档里全部日期登记在册：展示板往前导航只跳有作业的日子，
-    // 不能靠「当前天 + 未来天读到过」拼停靠点（那样从没读过的过去日子全不在册）
+    // 启动时把存档里有作业内容的日期登记在册：展示板往前导航只跳有作业的日子，
+    // 不能靠「当前天 + 未来天读到过」拼停靠点（那样从没读过的过去日子全不在册）。
+    // 只按日期键在不在不够：遗留的空记录/空壳日期不该成为停靠点（会导航到没有作业的空日期）
     async refreshStoredDates() {
       try {
-        const res = await dataProvider.loadKeys({ limit: 1000 })
+        const res = await this.boardStorage.loadKeys({ limit: 1000 })
         if (!res.ok || !Array.isArray(res.data)) return
-        for (const ds of res.data.map(dayFromKey)) {
-          if (ds) this.storedDates.add(ds)
-        }
+        const dates = res.data.map(dayFromKey).filter(Boolean)
+        await Promise.all(
+          dates.map(async (ds) => {
+            const response = await this.boardStorage.loadData(dayDataKey(ds))
+            if (!response.ok) {
+              if (response.error?.code === 'NOT_FOUND') this.storedDates.delete(ds)
+              return
+            }
+            if (Array.isArray(response.data)) return
+            const homework = response.data?.homework || response.data || {}
+            const hasContent = Object.values(homework).some((entry) => entry?.content?.trim())
+            if (hasContent) this.storedDates.add(ds)
+            else this.storedDates.delete(ds)
+          }),
+        )
       } catch (error) {
         console.warn('登记存档日期失败:', error)
       }
     },
 
     async readSnapshot(dateString) {
-      const response = await dataProvider.loadData(dayDataKey(dateString))
+      const response = await this.boardStorage.loadData(dayDataKey(dateString))
       let boardData = { homework: {} }
       if (!response.ok) {
         // 在册的只在明确 NOT_FOUND 时才撤
         if (response.error?.code === 'NOT_FOUND') this.storedDates.delete(dateString)
       } else if (!Array.isArray(response.data)) {
-        this.storedDates.add(dateString)
         boardData = { homework: response.data.homework || response.data || {} }
+        if (this.dayHasContent(boardData)) this.storedDates.add(dateString)
+        else this.storedDates.delete(dateString)
       }
       // 旧版数组格式：内容认不出来，不记在册
 
       const [otherDays, subjects] = await Promise.all([
         this.readOtherDays(dateString),
-        subjectStore.loadSubjects(this.state.availableSubjects),
+        this.demo ? this.state.availableSubjects : subjectStore.loadSubjects(this.state.availableSubjects),
       ])
       return { boardData, otherDays, subjects }
     },
@@ -67,7 +85,7 @@ export default {
     async readOtherDays(dateString) {
       if (dateString < this.todayString) return []
       try {
-        const res = await dataProvider.loadKeys({ limit: 1000 })
+        const res = await this.boardStorage.loadKeys({ limit: 1000 })
         if (!res.ok || !Array.isArray(res.data)) return []
         const dates = res.data
           .map(dayFromKey)
@@ -76,13 +94,13 @@ export default {
         const days = []
         for (const ds of dates) {
           const data = await this.readStoredDay(ds)
-          if (!data) continue
+          if (!data || !this.dayHasContent(data)) continue
           this.storedDates.add(ds)
           days.push({ dateString: ds, homework: data.homework || {} })
         }
         // 未来作业排在所有日期之后
         const future = await this.readStoredDay(FUTURE_DAY)
-        if (future) {
+        if (future && this.dayHasContent(future)) {
           this.storedDates.add(FUTURE_DAY)
           days.push({ dateString: FUTURE_DAY, homework: future.homework || {} })
         }
@@ -110,7 +128,7 @@ export default {
     async loadOtherDay(day) {
       try {
         const data = await this.readStoredDay(day.dateString)
-        if (!data) return
+        if (!data || !this.dayHasContent(data)) return
         const homework = data.homework || data
         if (homework && typeof homework === 'object') {
           day.homework = homework
@@ -123,7 +141,7 @@ export default {
 
     // 旧版数组格式的内容认不出来，返回 null
     async readStoredDay(dateString) {
-      const response = await dataProvider.loadData(dayDataKey(dateString))
+      const response = await this.boardStorage.loadData(dayDataKey(dateString))
       if (!response.ok || Array.isArray(response.data)) return null
       return response.data
     },
@@ -151,7 +169,7 @@ export default {
     },
 
     // 落盘一天，顺手清掉空壳；删之前必须 storedDates 在册
-    async saveDayData(dateString = this.state.dateString) {
+    async saveDayData(dateString = this.state.dateString, storage = this.boardStorage) {
       if (this.pendingSaves.has(dateString)) return
       let payload = null
       let day = null
@@ -168,11 +186,11 @@ export default {
       this.pendingSaves.add(dateString)
       try {
         if (hasAnyHomework(payload.homework)) {
-          const response = await dataProvider.saveData(dayDataKey(dateString), payload)
+          const response = await storage.saveData(dayDataKey(dateString), payload)
           if (!response.ok) throw new Error(response.error.message)
           this.storedDates.add(dateString)
         } else if (this.storedDates.has(dateString)) {
-          const response = await dataProvider.deleteData(dayDataKey(dateString))
+          const response = await storage.deleteData(dayDataKey(dateString))
           if (!response.ok) throw new Error(response.error.message)
           this.storedDates.delete(dateString)
         }
@@ -185,6 +203,7 @@ export default {
 
     // 编辑入口；key 就是科目名
     openDialog(key, options = {}) {
+      if (this.demo && this.demoBusy) return
       this.currentEditSubject = key
       this.state.editDate = options.date || this.state.dateString
       // 点卡片文字时带来的光标位置（第几行第几列），没有就放末尾空行
@@ -203,7 +222,7 @@ export default {
         if (this.state.lastScreenshotHash) {
           this.state.lastScreenshotHash = ''
           // 清掉存的哈希，避免残留旧标记
-          setSetting('screenshot.lastHash', '')
+          if (!this.demo) setSetting('screenshot.lastHash', '')
         }
       }
       const preview = {}
@@ -222,15 +241,18 @@ export default {
     async handleHomeworkSave(entries) {
       const key = this.currentEditSubject
       if (!key || !Array.isArray(entries)) return
+      const storage = this.boardStorage
       const touched = []
       for (const { dateString, content } of entries) {
         const homework = await this.ensureDayHomework(dateString)
+        if (storage !== this.boardStorage) return
         if (!homework) continue
         homework[key] = { ...homework[key], content }
         touched.push(dateString)
       }
       for (const dateString of touched) {
-        await this.saveDayData(dateString)
+        if (storage !== this.boardStorage) return
+        await this.saveDayData(dateString, storage)
       }
     },
 

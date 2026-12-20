@@ -1,10 +1,8 @@
 // 数据链路：读存档/草稿、预定落实、预览载荷、写回
-import dataProvider from '@/utils/dataProvider'
 import { dayDataKey } from '@/utils/storageKeys'
-import { DEFAULT_BLANK_LINES } from './constants'
 import { assembleDayContent, parseReservations } from '@/utils/homeworkReserve'
 import { renumberContent } from '@/utils/homeworkList'
-import { tidyBlankLines } from '@/utils/homeworkText'
+import { tidyBlankLines, withTrailingBlankLine } from '@/utils/homeworkText'
 import { shiftDateString, toDateString } from '@/utils/date'
 
 export const dayOpsMethods = {
@@ -13,14 +11,7 @@ export const dayOpsMethods = {
     if (this.drafts[dateString] != null) return
     const trimmed = (await this.ensureBase(dateString)).trim()
     this.initialDrafts[dateString] = trimmed
-    this.drafts[dateString] = this.padTrailingBlankLines(trimmed)
-  },
-
-  padTrailingBlankLines(content, want = DEFAULT_BLANK_LINES) {
-    if (!content) return content
-    const count = Math.max(0, want)
-    const have = /(\n*)$/.exec(content)[1].length
-    return have >= count ? content : content + '\n'.repeat(count - have)
+    this.drafts[dateString] = withTrailingBlankLine(trimmed)
   },
 
   // 追加一个附加科目小节：小标题独占一段，渲染层才认得出它是附加科目的作业
@@ -81,6 +72,9 @@ export const dayOpsMethods = {
     await this.settleReservations(settleOnly)
     this._navigatedDays = this._navigatedDays || new Set()
     this._navigatedDays.add(dateString)
+    this._cancelScrollAnim?.()
+    // 切换日期会展开目标段落，栈高留到导航动画中更新。
+    this._suppressHeightSync = true
     // 立即反映到顶栏/日期选择器，避免滚动落位时才跳变
     this.editDate = dateString
     this.currentDate = dateString
@@ -91,7 +85,9 @@ export const dayOpsMethods = {
     // 目标日标题滚到栈顶后再聚焦，避免 focus 的 scrollCaretIntoView 与栈滚动打架；
     // 动画被新的导航顶掉时 editDate 已经变了，这次聚焦别再抢
     this.$nextTick(async () => {
-      await this.scrollDayIntoView?.(dateString)
+      if (this.editDate !== dateString || !this.dialogVisible) return
+      const completed = await this.scrollDayIntoView?.(dateString)
+      if (completed === false) return
       if (!this.dialogVisible || this.editDate !== dateString) return
       this.focusAndSync()
     })
@@ -120,9 +116,8 @@ export const dayOpsMethods = {
     const entries = []
     for (const [dateString, list] of byDate) {
       // 草稿也得立刻跟上：少了这一步，这次编辑里再翻回那天看到的还是旧的
-      const content = this.padTrailingBlankLines(
+      const content = withTrailingBlankLine(
         renumberContent(tidyBlankLines(assembleDayContent(await this.ensureBase(dateString), list))),
-        DEFAULT_BLANK_LINES,
       )
       this.drafts[dateString] = content
       entries.push({ dateString, content: content.trim() })
@@ -140,7 +135,7 @@ export const dayOpsMethods = {
   // 存档里那天本子的正文；读不出来返回空串，不 reject
   async readStoredDay(dateString) {
     try {
-      const response = await dataProvider.loadData(dayDataKey(dateString))
+      const response = await this.storage.loadData(dayDataKey(dateString))
       if (response.ok) {
         return (response.data?.homework?.[this.title]?.content || '').trim()
       }
@@ -167,9 +162,8 @@ export const dayOpsMethods = {
         // 同一天的预定要以剥掉标记后的正文为底，不能拿含标记的草稿自身去拼
         const base =
           payload[dateString] != null ? payload[dateString] : await this.ensureBase(dateString)
-        payload[dateString] = this.padTrailingBlankLines(
+        payload[dateString] = withTrailingBlankLine(
           renumberContent(tidyBlankLines(assembleDayContent(base, list))),
-          DEFAULT_BLANK_LINES,
         )
       }),
     )

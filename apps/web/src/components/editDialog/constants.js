@@ -14,7 +14,6 @@ export const IDLE_CLOSE_RESET_DELAY = 20000
 // 最后这么一段才把面板淡下去提醒
 export const CLOSE_WARN_DELAY = 4000
 export const COUNTDOWN_TICK = 200
-export const DEFAULT_BLANK_LINES = 1
 // 长按删除：延迟照 Windows 键盘默认再短一截，重复间隔约 32ms
 export const HOLD_REPEAT_DELAY = 250
 export const HOLD_REPEAT_INTERVAL = 32

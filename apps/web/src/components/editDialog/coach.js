@@ -124,8 +124,6 @@ export const coachMethods = {
 
   // 箭头跟着提示指向的那一行走；视口像素要除以 zoom
   updateArrow() {
-    // 非今天段落的黄线跟着刷
-    this.updateOtherDayBars()
     const col = this.$refs.arrowCol
     const editor = this.getEditor()
     if (!col || !editor || !editor.getLineRect) return
@@ -178,30 +176,6 @@ export const coachMethods = {
         this.arrowPlaying = true
       })
     }
-  },
-
-  // 非今天段落的黄线：每天一根，盖在卡片最外侧；超出 stack 视口的部分裁掉
-  updateOtherDayBars() {
-    const editor = this.getEditor()
-    const card = document.querySelector('.homework-dialog-content .hw-card')
-    if (!editor || !editor.getOtherDayBlocks || !card) return
-    const cardTop = card.getBoundingClientRect().top
-    const stack = this.$refs.stackEl
-    const clipTop = stack ? stack.getBoundingClientRect().top : -Infinity
-    const clipBottom = stack ? stack.getBoundingClientRect().bottom : Infinity
-    const zoom = (this.editorZoom || 100) / 100
-    this.otherDayBars = editor
-      .getOtherDayBlocks()
-      .map((block) => {
-        const top = Math.max(block.top, clipTop)
-        const bottom = Math.min(block.bottom, clipBottom)
-        if (bottom <= top) return null
-        return {
-          top: (top - cardTop) / zoom,
-          height: Math.max(1, (bottom - top) / zoom),
-        }
-      })
-      .filter(Boolean)
   },
 
   // 滚动时箭头跟着走；对话框比屏幕高时是卡片自己滚

@@ -5,8 +5,8 @@ const DB_NAME = 'ClassworksDB'
 // 版本号只增不改：老用户库里已无人使用的 store 不要动，升版本会触发迁移
 const DB_VERSION = 3
 
-const initDB = () =>
-  openDB(DB_NAME, DB_VERSION, {
+export const openDataStore = (name, version) =>
+  openDB(name, version, {
     upgrade(db) {
       if (!db.objectStoreNames.contains('kv')) {
         db.createObjectStore('kv')
@@ -21,47 +21,70 @@ const formatError = (message, code = 'UNKNOWN_ERROR') => ({
   error: { code, message },
 })
 
-export default {
-  async loadData(key) {
+export function createDataProvider(initDB, requiredEntry) {
+  async function withDB(operation) {
+    const db = await initDB()
     try {
-      const db = await initDB()
-      const raw = await db.get('kv', key)
-      if (!raw) return formatError('数据不存在', 'NOT_FOUND')
-      return ok(JSON.parse(raw))
-    } catch (error) {
-      return formatError('读取本地数据失败：' + error)
+      return await operation(db)
+    } finally {
+      db.close()
     }
-  },
+  }
 
-  async saveData(key, data) {
-    try {
-      const db = await initDB()
-      await db.put('kv', JSON.stringify(data), key)
-      return ok(true)
-    } catch (error) {
-      return formatError('保存本地数据失败：' + error)
-    }
-  },
+  function write(operation) {
+    return withDB(async (db) => {
+      const transaction = db.transaction('kv', 'readwrite')
+      const store = transaction.store
+      // Demo 换批次或清空后，仍开着旧编辑框的标签页不能写回旧数据。
+      if (requiredEntry && (await store.get(requiredEntry.key)) !== requiredEntry.value) {
+        await transaction.done
+        throw new Error('Demo 数据已更换，请刷新页面')
+      }
+      await Promise.all([operation(store), transaction.done])
+    })
+  }
 
-  // 删掉整个键；某天一门都不剩时用，免得存档留空壳
-  async deleteData(key) {
-    try {
-      const db = await initDB()
-      await db.delete('kv', key)
-      return ok(true)
-    } catch (error) {
-      return formatError('删除本地数据失败：' + error)
-    }
-  },
+  return {
+    async loadData(key) {
+      try {
+        const raw = await withDB(db => db.get('kv', key))
+        if (!raw) return formatError('数据不存在', 'NOT_FOUND')
+        return ok(JSON.parse(raw))
+      } catch (error) {
+        return formatError('读取本地数据失败：' + error)
+      }
+    },
 
-  // 列出存档名。调用方要多少给多少（受 limit 限制）
-  async loadKeys({ limit = 100 } = {}) {
-    try {
-      const db = await initDB()
-      const keys = await db.getAllKeys('kv')
-      return ok(keys.sort().slice(0, limit))
-    } catch (error) {
-      return formatError('获取本地键名列表失败：' + error.message)
-    }
-  },
+    async saveData(key, data) {
+      try {
+        const value = JSON.stringify(data)
+        await write(store => store.put(value, key))
+        return ok(true)
+      } catch (error) {
+        return formatError('保存本地数据失败：' + error)
+      }
+    },
+
+    // 删掉整个键；某天一门都不剩时用，免得存档留空壳
+    async deleteData(key) {
+      try {
+        await write(store => store.delete(key))
+        return ok(true)
+      } catch (error) {
+        return formatError('删除本地数据失败：' + error)
+      }
+    },
+
+    // 列出存档名。调用方要多少给多少（受 limit 限制）
+    async loadKeys({ limit = 100 } = {}) {
+      try {
+        const keys = await withDB(db => db.getAllKeys('kv'))
+        return ok(keys.sort().slice(0, limit))
+      } catch (error) {
+        return formatError('获取本地键名列表失败：' + error.message)
+      }
+    },
+  }
 }
+
+export default createDataProvider(() => openDataStore(DB_NAME, DB_VERSION))

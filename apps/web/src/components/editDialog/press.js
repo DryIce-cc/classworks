@@ -104,8 +104,8 @@ export const pressMethods = {
   // 关闭：先落实预定（搬块到目标日），再回报改动，最后缩回卡片
   async handleClose() {
     // 只关一次
-    if (this._closing) return
-    this._closing = true
+    if (this.closing) return
+    this.closing = true
     try {
       this.stopHoldRepeat()
       await this.settleReservations()
@@ -115,7 +115,7 @@ export const pressMethods = {
       for (const entry of entries) delete this._baseCache?.[entry.dateString]
       await this.playCloseMorph()
     } finally {
-      this._closing = false
+      this.closing = false
     }
   },
 

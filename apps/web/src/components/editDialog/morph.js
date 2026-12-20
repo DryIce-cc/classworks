@@ -34,6 +34,7 @@ export const morphMethods = {
   // 打开：量出面板最终矩形，用 WAAPI 把它从卡片矩形非等比拉到原位
   async startOpenMorph() {
     if (!(await this.waitDialogOverlay())) {
+      if (!this.dialogVisible || this.closing) return
       this.morphHidden = false
       if (this.dialogVisible) {
         this.zoomBarVisible = true
@@ -43,6 +44,7 @@ export const morphMethods = {
       return
     }
     await this.$nextTick()
+    if (!this.dialogVisible || this.closing) return
     const content = document.querySelector('.homework-dialog-content')
     if (!content) {
       this.morphHidden = false
@@ -58,30 +60,19 @@ export const morphMethods = {
     const cardRect = this.origin || this.findCardRect(this.title)
     const dialogRect = this.measureDialogRect()
     const morph = this.measureMorph(cardRect, dialogRect)
-    if (!morph) {
-      this.morphHidden = false
-      content.style.opacity = ''
-      content.style.visibility = ''
-      if (this.dialogVisible) {
-        this.zoomBarVisible = true
-        this.sloganVisible = true
-      }
-      this.focusIfPending()
-      return
-    }
     content.classList.add('hw-dialog-morphing')
     const root = getComputedStyle(document.documentElement)
     const duration = cssTimeToMs(root.getPropertyValue('--motion-dialog-open'), 520)
     const easing =
       root.getPropertyValue('--ease-dialog-open').trim() ||
       'cubic-bezier(0.4, 0, 0.2, 1)'
-    const anim = content.animate(
-      [
-        { transform: `translate(${morph.x}px, ${morph.y}px) scale(${morph.sx}, ${morph.sy})` },
-        { transform: 'none' },
-      ],
-      { duration, easing, fill: 'both' },
-    )
+    const start = { opacity: 0 }
+    const end = { opacity: 1 }
+    if (morph) {
+      start.transform = `translate(${morph.x}px, ${morph.y}px) scale(${morph.sx}, ${morph.sy})`
+      end.transform = 'none'
+    }
+    const anim = content.animate([start, end], { duration, easing, fill: 'both' })
     this.morphHidden = false
     content.style.opacity = ''
     content.style.visibility = ''
@@ -92,8 +83,9 @@ export const morphMethods = {
         anim.cancel()
         if (this._openAnim === anim) this._openAnim = null
         content.classList.remove('hw-dialog-morphing')
-        if (this.dialogVisible) this.zoomBarVisible = true
-        if (this.dialogVisible) this.sloganVisible = true
+        if (!this.dialogVisible || this.closing) return
+        this.zoomBarVisible = true
+        this.sloganVisible = true
         this.focusIfPending()
       })
       .catch(() => {})
@@ -112,20 +104,23 @@ export const morphMethods = {
   // 关闭：先退字，再把面板缩回卡片；等几何到位才让 v-dialog 卸载
   async playCloseMorph() {
     const content = document.querySelector('.homework-dialog-content')
-    const cardRect = this.findCardRect(this.title)
-    if (!content || !cardRect) {
+    if (!content) {
       this.dialogVisible = false
       return
     }
+    const style = getComputedStyle(content)
+    const start = { opacity: Number(style.opacity) }
+    const end = { opacity: 0 }
+    const startTransform = style.transform
     if (this._openAnim) {
       this._openAnim.cancel()
       this._openAnim = null
     }
     content.classList.remove('hw-dialog-morphing')
-    const morph = this.measureMorph(cardRect, this.measureDialogRect())
-    if (!morph) {
-      this.dialogVisible = false
-      return
+    const morph = this.measureMorph(this.findCardRect(this.title), this.measureDialogRect())
+    if (morph) {
+      start.transform = startTransform
+      end.transform = `translate(${morph.x}px, ${morph.y}px) scale(${morph.sx}, ${morph.sy})`
     }
     // 缩放条/提示各自先退，不参与面板缩放
     this.zoomBarVisible = false
@@ -135,13 +130,7 @@ export const morphMethods = {
     const duration = cssTimeToMs(root.getPropertyValue('--motion-dialog-close'), 360)
     const easing =
       root.getPropertyValue('--ease-dialog-close').trim() || 'cubic-bezier(0.4, 0, 1, 1)'
-    const anim = content.animate(
-      [
-        { transform: 'none' },
-        { transform: `translate(${morph.x}px, ${morph.y}px) scale(${morph.sx}, ${morph.sy})` },
-      ],
-      { duration, easing, fill: 'both' },
-    )
+    const anim = content.animate([start, end], { duration, easing, fill: 'both' })
     // 背景和面板同步退
     const scrim = document.querySelector('.homework-dialog .v-overlay__scrim')
     if (scrim) {

@@ -50,7 +50,7 @@
   transition: opacity var(--motion-base) var(--ease-standard);
 }
 
-/* 多日编辑框栈：唯一的滚动区域；标题粘滞吸顶，滚动全走浏览器原生 */
+/* 多日编辑框栈：日期标题和正文一起滚动 */
 .hw-stack {
   position: relative;
   display: flex;
@@ -58,9 +58,11 @@
   width: 100%;
   flex: 0 1 auto;
   min-height: 0;
+  max-height: 480px;
   overflow-y: auto;
+  overflow-anchor: none;
   scrollbar-width: none;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   /* 滚到两端别把外层卡片/页面一起带跑 */
   overscroll-behavior: contain;
 }
@@ -68,6 +70,11 @@
 .hw-stack::-webkit-scrollbar {
   width: 0;
   height: 0;
+}
+
+.hw-stack::after {
+  content: '';
+  flex: 0 0 var(--hw-stack-end-space, 0px);
 }
 
 .hw-day-section {
@@ -78,20 +85,18 @@
 .hw-day-label {
   max-height: 40px;
   overflow: hidden;
-  cursor: pointer;
-  position: sticky;
-  top: 0;
-  z-index: 2;
+  position: relative;
+  z-index: 4;
   display: flex;
   align-items: center;
   min-height: 40px;
   padding-bottom: 1px;
-  background: rgb(var(--v-theme-surface));
   font-size: 0.8rem;
   line-height: 2;
   letter-spacing: 0.04em;
   color: rgba(255, 255, 255, 0.7);
   user-select: none;
+  pointer-events: none;
 }
 
 .hw-day-section__body {
@@ -115,35 +120,16 @@
   width: 100%;
 }
 
-/* 日期小标：粘在栈顶；当前所选那天用黄色凸显。
-   行高与日期按钮一致（40px），文字垂直居中，这样标题和按钮同一行、正文又从这行下方开始不被按钮压住 */
-.hw-day-label {
-  cursor: pointer;
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  min-height: 40px;
-  padding-bottom: 1px;
-  background: rgb(var(--v-theme-surface));
-  font-size: 0.8rem;
-  /* 行高 40px 与按钮对齐不变，放大文字占位以压缩文字上下的留白（约少三分之一） */
-  line-height: 2;
-  letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.7);
-  user-select: none;
+.hw-day-section :deep(.cm-scroller) {
+  overflow: visible;
 }
 
-/* 已回到今天：吸顶标题换成暖色，给一个明确的落点信号 */
-.hw-day-section--anchor.hw-day-section--today > .hw-day-label {
+.hw-day-section--today :deep(.cm-content) {
+  min-height: 2lh;
+}
+
+.hw-day-section--past > .hw-day-label {
   color: rgba(255, 220, 130, 0.95);
-}
-
-/* 高度规则：今天保留 8em 的大空框；其余日期按正文自然高（内容行 + 末尾一行空行），
-   空编辑框（只有一行空 doc，自然高 1 行）兜到两行。:not 加 specificity 压过编辑器里的 8em */
-.hw-day-section:not(.hw-day-section--today) :deep(.cm-content) {
-  min-height: 3em;
 }
 
 /* 自动关闭前最后 3 秒：只降不透明度 */
@@ -171,7 +157,7 @@
   min-height: 0;
 }
 
-/* 日期栏脱流浮在栈顶：滚动标题吸顶后与右侧按钮同一行 */
+/* 日期按钮浮在滚动区顶端，与落位后的日期标题同一行 */
 .date-caption {
   position: absolute;
   top: 0;
@@ -189,11 +175,6 @@
 .date-caption :deep(.v-btn),
 .date-caption :deep(.v-menu) {
   pointer-events: auto;
-}
-
-/* 固定标题让位给栈内 sticky 标题：隐藏文字但保留占位，右边日期按钮不跟着挪 */
-.date-caption .day-label {
-  visibility: hidden;
 }
 
 /* 「编辑日期」小注释：绝对定位 + pointer-events:none，叠在正文上面 */
@@ -260,34 +241,6 @@
 :deep(.v-chip) {
   cursor: pointer;
   user-select: none;
-}
-
-/* 非今天段落的黄线：盖在对话框最外层 */
-.hwe-other-day-col {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.hwe-other-day-bar {
-  position: absolute;
-  left: 0;
-  width: 2px;
-  background: #ffeb3b;
-}
-
-.hwe-bar-enter-active,
-.hwe-bar-leave-active {
-  transition: opacity 0.18s ease;
-}
-
-.hwe-bar-enter-from,
-.hwe-bar-leave-to {
-  opacity: 0;
 }
 
 /* 行指示箭头：浮在卡片之上 */

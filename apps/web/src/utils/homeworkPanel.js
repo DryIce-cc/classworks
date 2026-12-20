@@ -21,6 +21,7 @@ const MEASURE_CHARS = new RegExp(`[${BOTTOM_KEYS.join('')}]`, 'g')
 const CONTENT_ROW = ['正面', '反面', '不做', '做完']
 // 不带逗号：逗号由行级 comma 标记补（见 insertWord）
 const SUGGEST_WORDS = ['明天上课对答案', '核对群里或板报的答案']
+export { SUGGEST_WORDS }
 
 // 这一行剩下的中英文字（数字/标点/空格/前后缀全摘掉）
 function lettersOnly(line) {

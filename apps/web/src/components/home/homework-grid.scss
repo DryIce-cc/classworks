@@ -49,8 +49,6 @@
   /* 跨列卡上方的洞摊到的额外高度都落在卡片底部内边距 */
   padding-bottom: var(--hw-stretch, 0px);
   cursor: pointer;
-  /* 放开 v-card 默认的 overflow:hidden，否则贴在左边框上的黄线被裁掉 */
-  overflow: visible;
 }
 
 /* 科目名和首行小标题排同一行自然换行。v-card-title 自带的 nowrap/ellipsis 一并覆盖 */
@@ -88,6 +86,10 @@
   color: #ffeb3b;
 }
 
+.grid-body--past :is(.label-date, .label-de) {
+  color: var(--hw-label-gray);
+}
+
 .label-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -113,7 +115,6 @@
   max-height: none;
   border-width: 0;
   position: relative;
-  /* 接管 Vuetify 自带的 opacity，否则黄线 ::before 一起压成淡黄 */
   opacity: 1;
 }
 
@@ -138,68 +139,6 @@
 .hw-divider--with-heading + .hw-block .segment-label {
   line-height: calc(1.875em - 6px);
   margin-bottom: var(--hw-gap);
-}
-
-/* 非今天的段落：段左贯穿黄线（两格粗，一格压 v-card 边框） */
-.hw-block {
-  position: relative;
-}
-
-.hw-block::before {
-  content: '';
-  position: absolute;
-  left: -13px;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: #ffeb3b;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.18s ease;
-}
-
-.hw-block--other::before {
-  opacity: 1;
-}
-
-.hw-divider::before {
-  content: '';
-  position: absolute;
-  left: -13px;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: #ffeb3b;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.18s ease;
-}
-
-.hw-divider--other::before {
-  opacity: 1;
-}
-
-/* 跨天（新的一天归属）的分割线不划黄 */
-.hw-divider--other::after {
-  opacity: 0;
-}
-
-/* 首段小标题并到科目名行时，科目名也划进黄线范围 */
-.hw-card-title::after {
-  content: '';
-  position: absolute;
-  left: -1px;
-  top: 8px;
-  bottom: -6px;
-  width: 2px;
-  background: #ffeb3b;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.18s ease;
-}
-
-.hw-card-title--other::after {
-  opacity: 1;
 }
 
 .hw-paragraph {

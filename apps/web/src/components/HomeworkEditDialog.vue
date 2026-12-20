@@ -10,7 +10,7 @@
     :max-width="dialogMaxWidth"
     content-class="homework-dialog-content"
     :content-props="{ style: dialogZoomStyle }"
-    scroll-strategy="none"
+    scroll-strategy="block"
     persistent
   >
     <v-card
@@ -20,6 +20,11 @@
       border
       @mousedown="holdFocus"
       @contextmenu="blockMenu"
+      @wheel.capture="onStackWheel"
+      @touchstart.capture.passive="onDialogTouchStart"
+      @touchmove.capture="onDialogTouchMove"
+      @touchend.capture.passive="onDialogTouchEnd($event, true)"
+      @touchcancel.capture.passive="onDialogTouchEnd($event, false)"
     >
       <v-card-title class="hw-title">
         {{ title }}
@@ -78,7 +83,7 @@
                 @mousedown.prevent
                 @click="shiftDate(1)"
               />
-              <div class="date-note" :class="{ 'date-note--on': showDateNote }" aria-hidden="true">
+              <div v-if="dialogVisible && !closing" class="date-note" :class="{ 'date-note--on': showDateNote }" aria-hidden="true">
                 <span class="date-note__label" :style="{ left: forkStem + '%' }">编辑日期</span>
                 <svg class="date-note__fork" viewBox="0 0 100 20" preserveAspectRatio="none">
                   <line :x1="noteFork[0]" y1="20" :x2="noteFork[0]" y2="10" class="date-note__stroke" />
@@ -89,14 +94,11 @@
               </div>
             </div>
 
-            <!-- 滚动只发生在这一列：标题粘滞吸顶，吸住的那天就是当前日期；滚动全走浏览器原生 -->
+            <!-- 触屏沿用原生滚动和惯性，滚轮由 onStackWheel 接管并缓动。 -->
             <div
               ref="stackEl"
               class="hw-stack"
-              :style="stackH ? { height: stackH + 'px' } : {}"
               @scroll="onStackScroll"
-              @wheel.passive="onStackUserScroll"
-              @touchstart.passive="onStackUserScroll"
               @focusin="onStackFocusin"
             >
               <div
@@ -105,11 +107,12 @@
                   class="hw-day-section"
                   :class="{
                     'hw-day-section--today': day === todayString,
+                    'hw-day-section--past': day < todayString,
                     'hw-day-section--empty': day !== todayString && day !== editingDate && !(drafts[day] || '').trim(),
                   }"
                   :data-date="day"
                 >
-                  <div class="hw-day-label" @click="scrollDayIntoView(day)">{{ dayLabel(day) }}</div>
+                  <div class="hw-day-label">{{ dayLabel(day) }}</div>
                   <div class="hw-day-section__body">
                     <homework-editor
                       :ref="(el) => setEditorRef(day, el)"
@@ -159,16 +162,6 @@
         </div>
       </v-card-text>
     </v-card>
-
-    <!-- 非今天段落的黄线：盖在卡片最外侧 -->
-    <TransitionGroup name="hwe-bar" tag="div" class="hwe-other-day-col" aria-hidden="true">
-      <div
-        v-for="(bar, index) in otherDayBars"
-        :key="index"
-        class="hwe-other-day-bar"
-        :style="{ top: bar.top + 'px', height: bar.height + 'px' }"
-      />
-    </TransitionGroup>
 
     <div
       ref="arrowCol"
@@ -245,9 +238,9 @@ import { getSetting, watchSettings } from '@/utils/settings'
 import dataProvider from '@/utils/dataProvider'
 import { dayDataKey, dayFromKey, FUTURE_DAY } from '@/utils/storageKeys'
 import { formatDayName, parseDateString, shiftDateString, toDateString } from '@/utils/date'
-import { BOTTOM_KEYS, contextKeys, hints, panelRows } from '@/utils/homeworkPanel'
+import { BOTTOM_KEYS, contextKeys, hints, panelRows, SUGGEST_WORDS } from '@/utils/homeworkPanel'
 import { lineReserveDays } from '@/utils/homeworkReserve'
-import { headingAbove, isHeadingLine } from '@/utils/homeworkText'
+import { headingAbove, isHeadingLine, withTrailingBlankLine } from '@/utils/homeworkText'
 import {
   commonDayInSelection,
   hasMixedDaysInSelection,
@@ -287,6 +280,8 @@ export default {
       type: Object,
       default: null,
     },
+    initialContents: { type: Object, default: () => ({}) },
+    storage: { type: Object, default: () => dataProvider },
     extraSubjects: {
       type: Array,
       default: () => [],
@@ -301,6 +296,7 @@ export default {
   data() {
     return {
       morphHidden: false,
+      closing: false,
       zoomBarVisible: false,
       sloganVisible: false,
       pendingCaretToEnd: false,
@@ -310,8 +306,6 @@ export default {
       currentDate: '',
       // 正在写的那一天：焦点停在哪个编辑框就是哪天；没聚焦过退回 currentDate
       editDate: '',
-      // 栈高 = 今天编辑框高度（视口不够则压到可用高度），由 measureStackHeight 填
-      stackH: 0,
       stackDays: [],
       FUTURE_DAY: FUTURE_DAY,
       currentLine: '',
@@ -324,7 +318,6 @@ export default {
       arrowLeft: 0,
       arrowVisible: false,
       arrowPlaying: false,
-      otherDayBars: [],
       arrowHintTop: [],
       arrowHintBottom: [],
       lastArrowLine: -1,
@@ -348,24 +341,30 @@ export default {
     this._holdDelay = 0
     this._holdRepeat = 0
     this._zoomFocusTimer = 0
-    this._closing = false
     this._openAnim = null
     this._arrowScrollers = null
     this.editorRefs = {}
     this._navigatedDays = new Set()
-    this._anchorSec = null
+    this._touchScrolling = false
     // 程序化滚动动画的状态；动画期间 onStackScroll 不反写日期
     this._navToken = 0
+    // 程序化定位（scrollDayIntoView）期间：suppress height sync，避免切日/开窗时高度被撑大导致闪跳
+    this._suppressHeightSync = false
     this._navRaf = 0
     this._navFinish = null
     this._scrollAnimActive = false
-    // 本次开窗后用户手动滚过栈没有：后台补全多日栈时决定要不要重新定位
-    this._userScrolled = false
+    this._wheelTargetTop = null
+    this._wheelRaf = 0
+    this._touchFlingRaf = 0
+    this._dialogTouch = null
+    this._lastBounds = null
+    // 滚动只改栈的 DOM 高度，避免逐帧触发各天编辑器重渲染。
+    this._stackHeight = 0
+    this._lastStackScrollTop = 0
+    this._caretScrollRaf = 0
     // 存档内容缓存只在同一科目内复用；改过的日子关窗时作废
     this._baseCacheTitle = ''
-    this._stackTitle = ''
     this._stackObserver = null
-    this._stackMutation = null
     // 打开定位完成前 watch 不重测栈高，避免测到未稳定的高度；定位完成后才置 true
     this._foldReady = false
     // 一次性光标位置（点卡片进来时用），focusAndSync 消费后清空
@@ -388,11 +387,13 @@ export default {
     })
     this.$nextTick(() => {
       this.attachArrowScroll()
-      this.updateOtherDayBars()
     })
+    // 异步组件挂载前用户可能已经点开，初始为 true 时不会触发监听器。
+    if (this.modelValue) this.onDialogVisibilityChange(true)
   },
   beforeUnmount() {
     this._cancelScrollAnim?.()
+    cancelAnimationFrame(this._caretScrollRaf)
     this.stopHoldRepeat()
     this.detachArrowScroll()
     this.teardownStackObserver()
@@ -595,12 +596,11 @@ export default {
       if (!this.dialogVisible || !this._foldReady) return
       this.$nextTick(() => {
         if (!this.dialogVisible) return
-        this.setupStackObserver()
         this.measureStackHeight()
       })
     },
     visibleDays() {
-      if (!this.dialogVisible) return
+      if (!this.dialogVisible || !this._foldReady) return
       this.$nextTick(() => {
         if (!this.dialogVisible) return
         this.setupStackObserver()
@@ -618,12 +618,16 @@ export default {
     drafts: {
       deep: true,
       handler() {
+        if (!this._foldReady && this.morphHidden) return
         this.pushPreview()
       },
     },
-    async modelValue(newValue) {
+    modelValue: 'onDialogVisibilityChange',
+  },
+  methods: {
+    async onDialogVisibilityChange(newValue) {
       if (newValue) {
-        this._closing = false
+        this.closing = false
         this.morphHidden = true
         this.zoomBarVisible = false
         this.sloganVisible = false
@@ -634,50 +638,60 @@ export default {
           this._baseCache = {}
           this._baseCacheTitle = this.title
         }
-        this._userScrolled = false
+        // 上次会话的栈高/滚动位置一并清掉，定位完成前不让旧画面有机会露出来
+        this._foldReady = false
+        this._touchScrolling = false
+        this._stackHeight = 0
+        this._lastStackScrollTop = 0
+        this._lastBounds = null
+        // 开窗定位期间保持栈的基准高度，不按虚拟位置先撑大导致闪跳
+        this._suppressHeightSync = true
+        const stack = this.$refs.stackEl
+        if (stack) {
+          stack.style.height = ''
+          stack.style.removeProperty('--hw-stack-end-space')
+          stack.scrollTop = 0
+        }
         this.startCloseCountdown()
-        this.currentDate = this.startDate
-        this.editDate = this.startDate
-        // 先只读今天和落位那天就播开场动画；全量多日栈在后台补齐，
-        // 不再等「列全部存档键 + 读遍所有日子」读完才开始打开（那一路顿住看不到面板）
-        const keepStack = this._stackTitle === this.title && (this.stackDays || []).length > 0
-        await this.loadMinimalStackDays(!keepStack)
+        const startDay = this.startDate
+        this.currentDate = startDay
+        this.editDate = startDay
+        const session = this.drafts
+        this.stackDays = []
+        this._navigatedDays.clear()
+        // 首次显示前把相关日期和正文一次性挂好，再按点击位置落位。
+        await this.loadStackDays({ opening: true })
+        if (session !== this.drafts) return
+        if (!this.dialogVisible || this.closing) return
         this.pendingCaretToEnd = true
         this._pendingCaret = this.resolveInitialCaret()
         // 面板层级先按落位光标摆好，别露着上次会话那一行的层级闪一下
         this.markCaretAt(this.content, this._pendingCaret ?? this.content.length)
-        this.$nextTick(() => {
+        this.$nextTick(async () => {
+          if (!this.dialogVisible) return
           this.setupStackObserver?.()
           this.measureDateNoteFork()
           // CodeMirror 的高度要等它自己 measure 完才稳定，单点 rAF 太早。
-          // 逐帧测量+定位直到栈高就绪、目标段落存在，避免偶发停在今天
-          this.settleOpenPosition(this.startDate, 0)
+          // 逐帧测量+定位直到栈高就绪、目标段落存在，避免偶发停在今天。
+          // morphHidden 还没放开，先在不可见状态把栈滚到落位那天，再播开场动画，
+          // 否则 morph 先露脸时会闪一帧停在别的日子上的画面
+          await this.settleOpenPosition(startDay)
+          if (!this.dialogVisible || this.closing || session !== this.drafts) return
+          await this.startOpenMorph()
+          requestAnimationFrame(() => {
+            if (this.dialogVisible && !this.closing && session === this.drafts) this.pushPreview()
+          })
         })
-        this.$nextTick(this.startOpenMorph)
         this.coach = null
         this.lastArrowLine = -1
         this.$nextTick(() => {
           this.attachArrowScroll()
           this.updateArrow()
         })
-        const startDay = this.startDate
-        this.loadStackDays()
-          .then(() => {
-            // 后台补齐后，上方日子的高度可能变了（新增段落或草稿填实）：还停在落位那天且用户没接管滚动时重新贴顶
-            if (!this.dialogVisible || this._userScrolled || this.currentDate !== startDay) return
-            this.$nextTick(() => {
-              if (!this.dialogVisible || this._userScrolled || this.currentDate !== startDay) return
-              this.scrollDayIntoView(startDay, { instant: true })
-              requestAnimationFrame(() => this.ensureCaretVisible())
-            })
-          })
-          .catch(() => {})
       } else {
         this.stopCloseCountdown()
       }
     },
-  },
-  methods: {
     ...morphMethods,
     ...idleMethods,
     ...pressMethods,
@@ -688,21 +702,18 @@ export default {
     ...editTextMethods,
     ...zoomMethods,
 
-    // 打开后逐帧等待布局稳定再定位（CodeMirror 高度异步稳定，单点测量太早）
-    settleOpenPosition(day, tries) {
-      if (!this.dialogVisible) return
-      const stack = this.$refs.stackEl
-      const target = stack?.querySelector(`.hw-day-section[data-date="${day}"]`)
-      this.measureStackHeight()
-      if ((!target || !this.stackH) && tries < 12) {
-        requestAnimationFrame(() => this.settleOpenPosition(day, tries + 1))
-        return
+    // 打开后逐帧等待布局稳定再定位（CodeMirror 高度异步稳定，单点测量太早）；
+    // 返回 Promise，定位完成后落地，调用方才放开开场动画
+    async settleOpenPosition(day) {
+      const session = this.drafts
+      for (let frame = 0; frame < 12; frame++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        if (!this.dialogVisible || this.closing || session !== this.drafts) return
+        this.measureStackHeight()
+        if (this._stackHeight && this.getEditor()) break
       }
-      this.scrollDayIntoView(day, { instant: true })
-      this.currentDate = day
-      this.editDate = day
-      this.focusAndSync()
-      // 定位完成前 watch 不重测栈高，避免初始渲染期间测到未稳定的高度
+      await this.scrollDayIntoView(day, { instant: true, opening: true })
+      await this.focusAndSync({ opening: true })
       this._foldReady = true
     },
     getEditor() {
@@ -715,31 +726,24 @@ export default {
       if (!this.dialogVisible) return
       const active = document.activeElement
       if (active && active !== document.body && active.closest?.(FOCUS_KEEP_SELECTOR)) return
-      this.focusAndSync()
+      this.getEditor()?.focus?.({ preventScroll: true })
     },
     // 聚焦等一拍；有点卡片带来的光标位置就用它，否则落正文末尾。
-    // 先定位再聚焦：focus() 里会把光标滚进视口，顺序反了滚的还是旧光标。
-    // 开场期间定位（settleOpenPosition）和动画收尾（focusIfPending）会各聚焦一次，
-    // 精确光标不能在第一次就消费掉，那样第二次会把光标打回末尾——它留到切换日期时才清（switchDate）
-    focusAndSync() {
-      this.$nextTick(() => {
+    focusAndSync({ opening = false } = {}) {
+      return this.$nextTick(async () => {
+        if (!this.dialogVisible || this.closing) return
         const caret = this._pendingCaret ?? this.content.length
         const editor = this.getEditor()
-        if (!editor) {
-          // 编辑框还没挂好，保留光标位置稍后重试，别把待处理光标清掉落回末尾；
-          // 面板已经关了就别再进场重试
-          if (!this.dialogVisible) return
-          requestAnimationFrame(() => this.focusAndSync())
-          return
-        }
+        if (!editor) return
         editor.setCaret?.(caret)
-        this.focusInput()
+        editor.focus?.({ preventScroll: true })
         this.updateCurrentLine()
-        requestAnimationFrame(() => this.ensureCaretVisible())
+        if (!opening) await new Promise((resolve) => requestAnimationFrame(resolve))
+        if (this.dialogVisible && !this.closing && this.getEditor() === editor) this.ensureCaretVisible()
       })
     },
-    // 把光标滚进栈的可视区（多日滚动容器），日期标题仍保持吸附
-    ensureCaretVisible() {
+    // 把光标滚进多日滚动区的可视范围。
+    ensureCaretVisible(afterEdit = false) {
       const editor = this.getEditor()
       const stack = this.$refs.stackEl
       if (!editor || !stack) return
@@ -749,9 +753,37 @@ export default {
       const sRect = stack.getBoundingClientRect()
       const margin = 6
       let delta = 0
-      if (rect.top < sRect.top + margin) delta = rect.top - (sRect.top + margin)
-      else if (rect.bottom > sRect.bottom - margin) delta = rect.bottom - (sRect.bottom - margin)
-      if (delta) stack.scrollTop += delta / zoom
+      const section = stack.querySelector(`.hw-day-section[data-date="${this.editingDate}"]`)
+      const label = section?.querySelector('.hw-day-label')
+      const visibleTop = Math.max(sRect.top, label?.getBoundingClientRect().bottom ?? sRect.top)
+      const visibleMargin = afterEdit ? -1 : margin
+      if (rect.top < visibleTop - 1) delta = rect.top - visibleTop
+      else if (rect.bottom > sRect.bottom - visibleMargin) delta = rect.bottom - (sRect.bottom - margin)
+      if (!delta) return
+      // 光标在当天第一行时，向上校正至标题所在位置就够了。
+      const top = Math.max(Math.min(stack.scrollTop, section?.offsetTop ?? 0), stack.scrollTop + delta / zoom)
+      if (!afterEdit || this._touchScrolling) {
+        stack.scrollTop = top
+        return
+      }
+      const b = this._freshBounds()
+      if (!b) return
+      this._cancelScrollAnim()
+      this._applyVirtualScroll(top > b.top ? top + b.maxExtra : top)
+      this.syncScrollDate()
+    },
+    queueCaretScroll(day) {
+      if (!this._foldReady) return
+      cancelAnimationFrame(this._caretScrollRaf)
+      this._caretScrollRaf = requestAnimationFrame(() => {
+        this._caretScrollRaf = 0
+        const stack = this.$refs.stackEl
+        const active = document.activeElement
+        if (!this.dialogVisible || this._suppressHeightSync || this._scrollAnimActive ||
+          day !== this.editingDate || !stack?.contains(active) ||
+          active.closest('.hw-day-section')?.dataset.date !== day) return
+        this.ensureCaretVisible(true)
+      })
     },
     // { line, column } → 正文偏移；换不出来返回 null（面板按旧行为放末尾）
     resolveInitialCaret() {
@@ -770,12 +802,16 @@ export default {
     },
     onDayUpdate(day, value) {
       this.drafts[day] = value ?? ''
-      if (day === this.editingDate) this.updateCurrentLine()
+      if (day === this.editingDate) {
+        this.updateCurrentLine()
+        this.queueCaretScroll(day)
+      }
       this.$nextTick(() => this.measureStackHeight())
     },
     onDaySelection(day) {
       if (day !== this.editingDate) return
       this.updateCurrentLine()
+      this.queueCaretScroll(day)
     },
     onDayCoach(day, payload) {
       if (day !== this.editingDate) return
@@ -788,71 +824,83 @@ export default {
     _cancelScrollAnim() {
       if (this._navRaf) cancelAnimationFrame(this._navRaf)
       this._navRaf = 0
+      if (this._wheelRaf) cancelAnimationFrame(this._wheelRaf)
+      this._wheelRaf = 0
+      this._wheelTargetTop = null
+      cancelAnimationFrame(this._touchFlingRaf)
+      this._touchFlingRaf = 0
       this._navToken++
       this._scrollAnimActive = false
       const finish = this._navFinish
       this._navFinish = null
       finish?.(false)
     },
-    // 把目标日的标题滚到栈顶：默认短动画快速到位（按距离给时长、封顶 340ms），
-    // 不是浏览器原生平滑那种越远越拖。开窗定位传 instant，不播动画。
-    // 动画期间用户滚轮/触摸接管就取消动画，停在当前位置。返回 Promise，落位后可接着聚焦。
+    // 日期导航同时过渡滚动位置和高度，开窗定位直接落位。
     scrollDayIntoView(day, options = {}) {
       const stack = this.$refs.stackEl
-      if (!stack || !day) return Promise.resolve()
       this._cancelScrollAnim()
-      this.measureStackHeight()
-      const el = stack.querySelector(`.hw-day-section[data-date="${day}"]`)
-      if (!el) return Promise.resolve()
-      const max = Math.max(0, stack.scrollHeight - stack.clientHeight)
-      const target = Math.max(0, Math.min(el.offsetTop, max))
-      const settle = () => {
-        this.syncStickyDate()
-        this.currentDate = day
+      this._touchScrolling = false
+      const el = stack?.querySelector(`.hw-day-section[data-date="${day}"]`)
+      if (!el) {
+        this._suppressHeightSync = false
+        return Promise.resolve(false)
+      }
+      this._suppressHeightSync = true
+      const b = this._stackBounds()
+      this._lastBounds = b
+      const from = stack.scrollTop
+      const fromHeight = stack.clientHeight
+      const targetPos = el.offsetTop
+      const needsVirtual = b && targetPos > b.top
+      const alignBottom = options.opening && needsVirtual && day !== FUTURE_DAY
+      const targetVt = alignBottom
+        ? Math.max(b.top, targetPos + el.offsetHeight - Math.min(b.baseH, b.maxH))
+        : needsVirtual ? targetPos + b.maxExtra : targetPos
+      let height = b ? this._heightFromBounds(b, targetVt) : fromHeight
+      if (b && !options.opening && day === this.todayString) {
+        height = Math.min(height, this._remainingStackHeight(b, b.top))
+      }
+      const pos = b ? Math.min(targetVt, b.posMax) : targetPos
+      const physical = b ? pos - Math.min(Math.max(0, pos - b.top), b.maxExtra) : pos
+      const max = b ? Math.max(b.top, b.contentHeight - height) : stack.scrollHeight - fromHeight
+      const target = Math.min(physical, Math.max(0, max))
+      const writeFrame = (progress) => {
+        if (b) this._setStackHeight(b, fromHeight + (height - fromHeight) * progress)
+        stack.scrollTop = from + (target - from) * progress
+        this._lastStackScrollTop = stack.scrollTop
       }
       const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      const distance = Math.abs(target - stack.scrollTop)
+      const distance = Math.max(Math.abs(target - from), Math.abs(height - fromHeight))
+      this.currentDate = day
       if (options.instant || reduceMotion || distance < 2) {
-        stack.scrollTop = target
-        settle()
-        return Promise.resolve()
+        writeFrame(1)
+        this._suppressHeightSync = false
+        return Promise.resolve(true)
       }
       const token = this._navToken
-      const from = stack.scrollTop
       const duration = Math.min(340, Math.max(150, Math.round(distance * 0.22)))
-      // 日期栏立刻认目标日；动画途中滚过别的日子时不让吸顶同步把它改回去
-      this.currentDate = day
       this._scrollAnimActive = true
       return new Promise((resolve) => {
         let done = false
         const finish = (completed) => {
           if (done) return
           done = true
-          stack.removeEventListener('wheel', interrupt)
-          stack.removeEventListener('touchstart', interrupt)
           if (this._navFinish === finish) {
             this._navRaf = 0
             this._navFinish = null
             this._scrollAnimActive = false
           }
-          if (completed) settle()
-          resolve()
-        }
-        const interrupt = () => {
-          if (this._navToken !== token) return
-          this._navToken++
-          if (this._navRaf) cancelAnimationFrame(this._navRaf)
-          finish(false)
+          this._suppressHeightSync = false
+          if (!completed) this.syncScrollDate()
+          resolve(completed)
         }
         this._navFinish = finish
-        stack.addEventListener('wheel', interrupt, { passive: true, once: true })
-        stack.addEventListener('touchstart', interrupt, { passive: true, once: true })
         const startedAt = performance.now()
         const tick = (now) => {
           if (this._navToken !== token) return
           const t = Math.min(1, (now - startedAt) / duration)
           const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
-          stack.scrollTop = from + (target - from) * eased
+          writeFrame(eased)
           if (t < 1) {
             this._navRaf = requestAnimationFrame(tick)
             return
@@ -862,19 +910,147 @@ export default {
         this._navRaf = requestAnimationFrame(tick)
       })
     },
-    // 用户手动滚动只记一笔（开窗后台补全栈时别抢他的位置），不拦截滚动本身
-    onStackUserScroll() {
-      this._userScrolled = true
+    // 栈内手势保留原生滚动，栈外手势则转发给同一个滚动区域。
+    onDialogTouchStart(event) {
+      const inStack = this.$refs.stackEl?.contains(event.target)
+      this._dialogTouch = null
+      this._cancelScrollAnim()
+      if (event.touches.length !== 1) return
+      if (!inStack) {
+        this._dialogTouch = { y: event.touches[0].clientY, time: event.timeStamp, velocity: 0 }
+      }
+      this._touchScrolling = inStack
+      if (this._foldReady) this._suppressHeightSync = false
     },
-    // 原生滚动只做这一件事：吸在栈顶的那根标题 = 当前日期
+    onDialogTouchMove(event) {
+      const touch = this._dialogTouch
+      if (!touch || event.touches.length !== 1 || !event.cancelable) return
+      const y = event.touches[0].clientY
+      const delta = (touch.y - y) / (this.editorZoom / 100)
+      const elapsed = event.timeStamp - touch.time
+      touch.y = y
+      touch.time = event.timeStamp
+      if (!delta) return
+      event.preventDefault()
+      if (elapsed > 0) {
+        const velocity = Math.max(-2.5, Math.min(2.5, delta / elapsed))
+        touch.velocity = velocity * touch.velocity > 0 && elapsed < 80
+          ? touch.velocity * 0.35 + velocity * 0.65 : velocity
+      }
+      const bounds = this._freshBounds()
+      if (bounds) this.queueStackScroll(bounds, delta, true)
+    },
+    onDialogTouchEnd(event, fling) {
+      const touch = this._dialogTouch
+      this._dialogTouch = null
+      if (!fling || !touch || event.timeStamp - touch.time > 100 || Math.abs(touch.velocity) < 0.08) return
+      let previous = null
+      let velocity = touch.velocity
+      const tick = (now) => {
+        this._touchFlingRaf = 0
+        if (!this.dialogVisible || this.closing) return
+        const b = this._freshBounds()
+        if (!b) return
+        const elapsed = previous == null ? 16 : Math.min(32, now - previous)
+        previous = now
+        if (!this.queueStackScroll(b, velocity * elapsed, true)) return
+        velocity *= Math.exp(-elapsed / 150)
+        if (Math.abs(velocity) >= 0.04) this._touchFlingRaf = requestAnimationFrame(tick)
+      }
+      this._touchFlingRaf = requestAnimationFrame(tick)
+    },
+    onStackWheel(event) {
+      if (event.ctrlKey) return
+      if (!event.deltaY || Math.abs(event.deltaX || 0) >= Math.abs(event.deltaY)) return
+      event.preventDefault()
+      const b = this._freshBounds()
+      if (!b) return
+      if (this._touchFlingRaf) this._cancelScrollAnim()
+      const unit = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? b.stack.clientHeight : 1
+      this.queueStackScroll(b, event.deltaY * unit)
+    },
+    queueStackScroll(b, delta, immediate = false) {
+      if (this._scrollAnimActive) this._cancelScrollAnim()
+      this._touchScrolling = false
+      this._suppressHeightSync = false
+      const current = b.stack.scrollTop
+      const pending = this._wheelTargetTop ?? current
+      const base = !immediate && (pending - current) * delta < 0 ? current : pending
+      const limit = Math.max(b.top, b.contentHeight - b.stack.clientHeight)
+      this._wheelTargetTop = Math.max(0, Math.min(limit, base + delta))
+      if (!this._wheelRaf) this._wheelRaf = requestAnimationFrame(() => this._wheelTick(immediate))
+      return this._wheelTargetTop !== current
+    },
+    _wheelTick(immediate = false) {
+      this._wheelRaf = 0
+      if (this._wheelTargetTop == null || this._scrollAnimActive) {
+        this._wheelTargetTop = null
+        return
+      }
+      const b = this._freshBounds()
+      if (!b) { this._wheelTargetTop = null; return }
+      const current = b.stack.scrollTop
+      const target = Math.min(this._wheelTargetTop, Math.max(b.top, b.contentHeight - b.stack.clientHeight))
+      const diff = target - current
+      // 小于一个像素的缓动步长可能被浏览器取整，直接落到目标。
+      const done = immediate || Math.abs(diff) <= 2
+      const next = done ? target : current + diff * 0.58
+      // 向下的滚动量先用来从可视区底边展开，余下的距离再移动正文。
+      const consumed = this._downwardGrowth(b, current, next - current)
+      const physical = next - consumed
+      const height = diff > 0 ? this._stackHeight + consumed : this._heightFromBounds(b, physical)
+      this._setStackHeight(b, this._limitHeightToContent(b, height, physical, Math.sign(diff)))
+      b.stack.scrollTop = physical
+      this._lastStackScrollTop = b.stack.scrollTop
+      this.syncScrollDate()
+      this._wheelTargetTop = done ? null : target - consumed
+      if (!done) this._wheelRaf = requestAnimationFrame(() => this._wheelTick())
+    },
+    _downwardGrowth(b, scrollTop, delta) {
+      const room = Math.min(b.maxH, b.todayAndLaterH, b.contentHeight - scrollTop) - this._stackHeight
+      return Math.max(0, Math.min(delta, room))
+    },
+    _freshBounds() {
+      const c = this._lastBounds
+      if (c && c.zoom === this.editorZoom / 100 && c.stack === this.$refs.stackEl) return c
+      return this._stackBounds()
+    },
+    _setStackHeight({ stack, todayAndLaterH }, value) {
+      this._stackHeight = value
+      const height = value ? `${value}px` : ''
+      const endSpace = `${Math.max(0, value - todayAndLaterH)}px`
+      if (stack.style.height !== height) stack.style.height = height
+      if (stack.style.getPropertyValue('--hw-stack-end-space') !== endSpace) {
+        stack.style.setProperty('--hw-stack-end-space', endSpace)
+      }
+    },
+    // 超出今天顶部的虚拟滚动先撑高栈，余量再换成实际滚动距离。
+    _applyVirtualScroll(vt) {
+      const b = this._freshBounds()
+      if (!b) return
+      this._lastBounds = b
+      const pos = Math.max(0, Math.min(vt, b.posMax))
+      const extra = pos > b.top ? Math.min(pos - b.top, b.maxExtra) : 0
+      const physical = pos - extra
+      const height = this._heightFromBounds(b, pos)
+      this._setStackHeight(b, height)
+      b.stack.scrollTop = physical
+      this._lastStackScrollTop = b.stack.scrollTop
+    },
     onStackScroll() {
-      if (this._scrollAnimActive) return
-      this.syncStickyDate()
+      const top = this.$refs.stackEl?.scrollTop ?? 0
+      if (top === this._lastStackScrollTop) return
+      const direction = this._touchScrolling ? Math.sign(top - this._lastStackScrollTop) : 0
+      if (!this._scrollAnimActive && !this._wheelRaf && !this._suppressHeightSync) {
+        this.measureStackHeight(this._freshBounds(), direction)
+        this.syncScrollDate()
+      }
+      this._lastStackScrollTop = top
     },
-    syncStickyDate() {
+    syncScrollDate() {
       const stack = this.$refs.stackEl
       if (!stack) return
-      // 用滚动位置判定当前粘滞日，比 getBoundingClientRect 更稳定（不受缩放影响）
+      // 用布局坐标判定滚动区顶端对应的日期。
       const scrollTop = stack.scrollTop
       const sections = [...stack.querySelectorAll('.hw-day-section')]
         .filter((sec) => !sec.classList.contains('hw-day-section--empty'))
@@ -889,11 +1065,6 @@ export default {
           anchor = section
         }
       }
-      if (this._anchorSec && this._anchorSec !== anchor) {
-        this._anchorSec.classList.remove('hw-day-section--anchor')
-      }
-      anchor?.classList.add('hw-day-section--anchor')
-      this._anchorSec = anchor
       const day = anchor?.dataset?.date || ''
       if (day && day !== this.currentDate) this.currentDate = day
     },
@@ -901,17 +1072,19 @@ export default {
     onStackFocusin(event) {
       const day = event.target?.closest?.('.hw-day-section')?.dataset?.date
       if (!day) return
-      // 顶栏按钮日期跟 sticky 标题走，不跟焦点走；这里只切编辑目标日
+      // 顶栏按钮日期跟随滚动位置；这里只切编辑目标日。
       this.editDate = day
       this.updateCurrentLine()
     },
-    // 栈高 = 今天的作业编辑框高度（屏幕高度不够时压到可用高度）；今天高度变化时同步更新
-    measureStackHeight() {
-      if (!this.dialogVisible) return
+    // offsetTop、scrollTop 和计算样式都用布局像素，能直接和栈的 CSS 高度换算。
+    _stackBounds() {
+      if (!this.dialogVisible) return null
       const stack = this.$refs.stackEl
       const col = stack?.parentElement
       const today = stack?.querySelector('.hw-day-section--today')
-      if (!stack || !col || !today) return
+      const card = col?.closest('.hw-card')
+      const overlay = card?.closest('.homework-dialog-content')
+      if (!stack || !col || !today || !overlay?.parentElement) return null
       const zoom = this.editorZoom / 100
       let used = 0
       for (const el of col.children) {
@@ -919,10 +1092,66 @@ export default {
         const style = getComputedStyle(el)
         used += el.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom)
       }
-      // 可用高度按视口上限算，避免用当前栈高造成「长不高」的死循环
-      const available = Math.max(0, (window.innerHeight - 48) / zoom - used / zoom)
-      const want = today.offsetHeight / zoom
-      this.stackH = Math.max(0, Math.min(want, available))
+      // 编辑列已扣掉卡片标题、边距和上下留白。只加回卡片还能长高的空间。
+      const cardMaxHeight = parseFloat(getComputedStyle(card).maxHeight)
+      const overlayStyle = getComputedStyle(overlay)
+      const overlayMaxHeight = overlay.parentElement.clientHeight / zoom
+        - parseFloat(overlayStyle.marginTop) - parseFloat(overlayStyle.marginBottom)
+      const remaining = Math.max(0, Math.min(cardMaxHeight, overlayMaxHeight) - card.offsetHeight)
+      const stackMaxHeight = parseFloat(getComputedStyle(stack).maxHeight)
+      const maxH = Math.max(0, Math.min(stackMaxHeight, col.clientHeight - used + remaining))
+      const top = today.offsetTop
+      // 保留原来的五行空间给滚动区，每天的输入框本身随正文行数撑开。
+      const labelHeight = today.querySelector('.hw-day-label').offsetHeight
+      const editorMinSpace = 8 * parseFloat(getComputedStyle(today).fontSize)
+      const minH = labelHeight + editorMinSpace
+      const baseH = Math.max(today.offsetHeight, minH)
+      const last = stack.lastElementChild
+      const contentHeight = last.offsetTop + last.offsetHeight
+      const todayAndLaterH = contentHeight - top
+      const contentBelow = Math.max(0, todayAndLaterH - baseH)
+      const maxExtra = Math.min(Math.max(0, maxH - baseH), contentBelow)
+      return {
+        stack,
+        zoom,
+        top,
+        minH,
+        baseH,
+        contentHeight,
+        todayAndLaterH,
+        maxH,
+        maxExtra,
+        posMax: Math.max(top, contentHeight - Math.min(baseH, maxH)),
+      }
+    },
+    measureStackHeight(b = this._stackBounds(), direction = 0) {
+      if (!b) return
+      this._lastBounds = b
+      if (this._suppressHeightSync && this._foldReady) return
+      const scrollTop = b.stack.scrollTop
+      const height = direction > 0
+        ? this._stackHeight + this._downwardGrowth(b, scrollTop, scrollTop - this._lastStackScrollTop)
+        : this._suppressHeightSync
+        ? Math.min(Math.max(b.baseH, this._stackHeight), b.maxH)
+        : this._heightFromBounds(b, scrollTop)
+      // 原生滑动时，增高不能让浏览器把已滚过的位置钳回今天。
+      const available = b.contentHeight - scrollTop
+      const nextHeight = this._touchScrolling ? Math.min(height, Math.max(this._stackHeight, available)) : height
+      this._setStackHeight(b, this._limitHeightToContent(b, nextHeight, scrollTop, direction))
+    },
+    _heightFromBounds(b, vt) {
+      const pos = Math.max(0, Math.min(vt, b.posMax))
+      const dist = Math.abs(pos - b.top)
+      return Math.min(Math.max(b.baseH + dist, this._stackHeight), b.maxH)
+    },
+    _limitHeightToContent(b, height, scrollTop, direction) {
+      if (!direction) return height
+      // 两个方向都按同一条内容底边算可用高度。向上时，让空白区域随滚动逐步展开。
+      const moved = direction > 0 ? Math.max(0, scrollTop - this._lastStackScrollTop) : 0
+      return Math.min(height, Math.max(this._remainingStackHeight(b, scrollTop), this._stackHeight - moved))
+    },
+    _remainingStackHeight(b, scrollTop) {
+      return Math.max(b.minH, b.contentHeight - scrollTop)
     },
     setupStackObserver() {
       this.teardownStackObserver()
@@ -935,66 +1164,100 @@ export default {
       stack.querySelectorAll('.hw-day-section').forEach((section) => {
         this._stackObserver.observe(section)
       })
-      if (col) this._stackObserver.observe(col)
-      this._stackMutation = new MutationObserver(() => {
-        this.$nextTick(() => this.setupStackObserver())
-        this.measureStackHeight()
-      })
-      this._stackMutation.observe(stack, { childList: true })
+      // 编辑列会随栈高逐帧变化，只观察决定可用空间的外层和同列控件。
+      const viewport = col?.closest('.homework-dialog-content')?.parentElement
+      if (viewport) this._stackObserver.observe(viewport)
+      for (const el of col?.children || []) {
+        if (el !== stack && el !== this.$refs.dateCaption) this._stackObserver.observe(el)
+      }
     },
     teardownStackObserver() {
       this._stackObserver?.disconnect()
       this._stackObserver = null
-      this._stackMutation?.disconnect()
-      this._stackMutation = null
     },
-    // 开窗先行版：只读今天和要落位的那天，先把面板和动画播起来；
-    // 其余日子的正文由 loadStackDays 在后台补齐。assign=false 时只补草稿、不动已挂着的多日栈
-    async loadMinimalStackDays(assign = true) {
-      for (const d of [...new Set([this.todayString, this.startDate])]) {
-        if (this.drafts[d] != null) continue
-        const trimmed = (await this.ensureBase(d)).trim()
-        this.initialDrafts[d] = trimmed
-        this.drafts[d] = this.padTrailingBlankLines(trimmed)
+    // 某天底稿的加载：过去日期一般不需要编辑，结尾空行不留、自动建议行全部去掉
+    async _initDayDraft(dateString) {
+      const session = this.drafts
+      const trimmed = (await this.ensureBase(dateString)).trim()
+      if (session !== this.drafts || this.drafts[dateString] != null) return
+      if (dateString < this.todayString) {
+        // 过去日期：自动建议（明天上课对答案等）这类指向未来天的行全部去掉
+        const kept = String(trimmed)
+          .split('\n')
+          .filter((line) => {
+            // 建议行的正文带编号（如「1. 明天上课对答案」），先取正文再比
+            const text = line.replace(/^\d+\.[ \t]*/, '')
+            return !SUGGEST_WORDS.includes(text.trim())
+          })
+          .join('\n')
+          .trim()
+        this.initialDrafts[dateString] = kept
+        this.drafts[dateString] = withTrailingBlankLine(kept)
+        return
       }
-      if (!assign) return
-      const wanted = new Set([this.todayString, FUTURE_DAY, this.startDate])
-      const past = [...wanted].filter((d) => d !== FUTURE_DAY && d < this.todayString).sort()
-      const future = [...wanted].filter((d) => d !== FUTURE_DAY && d > this.todayString).sort()
-      this.stackDays = [...new Set([...past, this.todayString, ...future, FUTURE_DAY])]
-      this._stackTitle = this.title
+      this.initialDrafts[dateString] = trimmed
+      this.drafts[dateString] = withTrailingBlankLine(trimmed)
     },
-    async loadStackDays() {
+    async loadStackDays({ opening = false } = {}) {
+      const session = this.drafts
       const days = new Set()
       days.add(this.todayString)
       days.add(FUTURE_DAY)
       for (const d of Object.keys(this.drafts || {})) days.add(d)
-      if (this.initialDate) days.add(this.initialDate)
+      days.add(this.startDate)
       for (const d of this._navigatedDays || []) days.add(d)
-      try {
-        const res = await dataProvider.loadKeys({ limit: 1000 })
-        if (res?.ok && Array.isArray(res.data)) {
-          const dates = res.data.map(dayFromKey).filter(Boolean)
-          // readStoredDay 返回的是正文字符串（不是对象）：直接看有没有内容
-          const contents = await Promise.all(dates.map((ds) => this.ensureBase(ds)))
-          dates.forEach((ds, index) => {
-            if ((contents[index] || '').trim()) days.add(ds)
-          })
+      if (opening) {
+        const storedDays = new Set()
+        for (const [day, content] of Object.entries(this.initialContents)) {
+          if (content == null) storedDays.add(day)
+          else {
+            this._baseCache[day] = content
+            if (content.trim()) days.add(day)
+          }
         }
-      } catch (error) {
-        console.warn('加载多日列表失败:', error)
+        try {
+          const res = await this.storage.loadKeys({ limit: 1000 })
+          if (res?.ok && Array.isArray(res.data)) {
+            for (const day of res.data.map(dayFromKey).filter(Boolean)) storedDays.add(day)
+          }
+        } catch (error) {
+          console.warn('加载多日列表失败:', error)
+        }
+        if (!this.dialogVisible || session !== this.drafts) return
+        await Promise.all([...storedDays].map(async (day) => {
+          if ((await this.ensureBase(day)).trim()) days.add(day)
+        }))
       }
+      if (session !== this.drafts) return
       const past = [...days].filter((d) => d !== FUTURE_DAY && d < this.todayString).sort()
       const future = [...days].filter((d) => d !== FUTURE_DAY && d > this.todayString).sort()
-      this.stackDays = [...new Set([...past, this.todayString, ...future, FUTURE_DAY])]
-      this._stackTitle = this.title
-      // 懒加载内容：有内容的日子才进 stack，这里补齐草稿（注意别走 loadContent：
-      // 它内部会改 currentDate，遍历期间会互相覆盖）
-      for (const d of this.stackDays) {
-        if (this.drafts[d] != null) continue
-        const trimmed = (await this.ensureBase(d)).trim()
-        this.initialDrafts[d] = trimmed
-        this.drafts[d] = this.padTrailingBlankLines(trimmed)
+      const nextDays = [...new Set([...past, this.todayString, ...future, FUTURE_DAY])]
+      const sameDays = nextDays.length === (this.stackDays || []).length
+        && nextDays.every((d, i) => d === this.stackDays[i])
+
+      // 先把草稿补齐再挂栈：避免空白日子先挂上去再逐个长高，把今天顶走
+      await Promise.all(nextDays.map((day) => this._initDayDraft(day)))
+      if (!this.dialogVisible || session !== this.drafts) return
+
+      // 补齐上方日期会把已有内容往下推：先记住锚点日的可视偏移，DOM 更新后原位补回，避免开窗闪跳/滚到前几天
+      const stack = this.$refs.stackEl
+      const anchorDay = this.editingDate || this.currentDate || this.todayString
+      const anchorEl = !sameDays ? stack?.querySelector(`.hw-day-section[data-date="${anchorDay}"]`) : null
+      const anchorDelta = anchorEl ? anchorEl.offsetTop - stack.scrollTop : null
+      const prevSuppress = this._suppressHeightSync
+      if (anchorDelta != null) this._suppressHeightSync = true
+
+      this.stackDays = nextDays
+
+      if (anchorDelta != null && stack) {
+        await this.$nextTick()
+        const newAnchor = stack.querySelector(`.hw-day-section[data-date="${anchorDay}"]`)
+        if (newAnchor) {
+          stack.scrollTop = Math.max(0, newAnchor.offsetTop - anchorDelta)
+          this.syncScrollDate()
+        }
+        this._suppressHeightSync = prevSuppress
+        this.measureStackHeight()
       }
     },
   },

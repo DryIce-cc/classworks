@@ -84,6 +84,10 @@ export function headingBlockSize(content, headingStart) {
   return sectionEnd(content.slice(headingStart).split('\n'), 1) - 1
 }
 
+export function withTrailingBlankLine(text) {
+  return text.slice(text.lastIndexOf('\n') + 1).trim() ? text + '\n' : text
+}
+
 // 用完预定按钮后整理空行：开头不留、结尾留一个、中间不连续空行、# 行前空一行（# 行前空一行排在开头不留之后，故全文以 # 开头允许）
 export function tidyBlankLines(text) {
   const kept = []

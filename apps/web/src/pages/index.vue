@@ -1,33 +1,121 @@
 <template>
-  <v-toolbar color="surface" elevation="4">
+  <v-toolbar class="board-toolbar" color="surface" elevation="4">
     <v-toolbar-title class="text-h6" :class="isToday ? '' : 'text-yellow'">
-      {{ titleText }}的作业
+      {{ demo ? '演示 · ' : '' }}{{ titleText }}的作业
     </v-toolbar-title>
 
-    <v-spacer />
-
     <template #append>
-      <Transition name="fade">
+      <div v-if="!isToday || demo || demoAvailable || state.screenshotMatched" class="board-toolbar__labeled">
+        <Transition name="fade">
+          <v-btn
+            v-if="!isToday"
+            class="board-toolbar__action"
+            prepend-icon="mdi-calendar-today"
+            variant="tonal"
+            @click="goToday"
+          >
+            回到今天
+          </v-btn>
+        </Transition>
         <v-btn
-          v-if="!isToday"
-          class="mr-2"
-          prepend-icon="mdi-calendar-today"
+          v-if="demo"
+          class="board-toolbar__action"
+          prepend-icon="mdi-refresh"
           variant="tonal"
-          @click="goToday"
+          :disabled="!state.dataReady"
+          :loading="demoBusy"
+          @click="regenerateDemo"
         >
-          回到今天
+          重新生成 Demo 数据
         </v-btn>
-      </Transition>
-      <span v-if="state.screenshotMatched" class="text-caption text-grey ml-1">已截图</span>
+        <v-btn
+          v-else-if="demoAvailable"
+          class="board-toolbar__action"
+          prepend-icon="mdi-delete-outline"
+          variant="tonal"
+          :loading="demoBusy"
+          @click="clearDemo"
+        >
+          清空 Demo 数据
+        </v-btn>
+        <v-btn
+          v-if="demo"
+          class="board-toolbar__action"
+          prepend-icon="mdi-home-outline"
+          variant="tonal"
+          to="/"
+        >
+          返回作业板
+        </v-btn>
+        <span v-if="state.screenshotMatched" class="text-caption text-grey px-1">已截图</span>
+      </div>
       <v-btn
+        id="board-screenshot"
         ref="btnScreenshot"
+        class="screenshot-button"
         :disabled="!sortedItems.length"
-        icon="mdi-camera-outline"
+        icon
         variant="text"
         title="截图并复制到剪贴板（Ctrl+C）"
+        aria-label="截图并复制到剪贴板（Ctrl+C）"
+        :aria-expanded="screenshotPreviewOpen"
         :loading="state.capturing"
         @click="captureBoard"
-      />
+      >
+        <svg class="screenshot-button__glyph" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <path
+            class="screenshot-button__frame"
+            d="M12 4H7a3 3 0 0 0-3 3v5h2.5V7a.5.5 0 0 1 .5-.5h5z
+               M20 4h5a3 3 0 0 1 3 3v5h-2.5V7a.5.5 0 0 0-.5-.5h-5z
+               M12 28H7a3 3 0 0 1-3-3v-5h2.5v5a.5.5 0 0 0 .5.5h5z
+               M20 28h5a3 3 0 0 0 3-3v-5h-2.5v5a.5.5 0 0 1-.5.5h-5z"
+          />
+          <path
+            class="screenshot-button__camera"
+            fill-rule="evenodd"
+            d="M12 12h1.5l1-1h3l1 1H20a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z
+               M13.5 16a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0z
+               M14.5 16a1.5 1.5 0 1 1 3 0 1.5 1.5 0 1 1-3 0z"
+          />
+        </svg>
+      </v-btn>
+      <v-overlay
+        v-model="screenshotPreviewOpen"
+        activator="#board-screenshot"
+        :open-on-click="false"
+        :scrim="false"
+        location="bottom center"
+        location-strategy="connected"
+        scroll-strategy="close"
+        :offset="12"
+        transition="fade-transition"
+        @after-enter="alignScreenshotPreview"
+        @after-leave="releaseScreenshotPreview"
+      >
+        <div
+          ref="screenshotPreview"
+          class="screenshot-preview"
+          @pointermove="resetScreenshotPreviewTimer"
+          @pointerdown="resetScreenshotPreviewTimer"
+          @contextmenu="resetScreenshotPreviewTimer"
+        >
+          <div class="screenshot-preview__status" role="status">
+            <v-icon v-if="screenshotPreviewCopied" icon="mdi-check-circle" size="18" aria-hidden="true" />
+            {{ screenshotPreviewMessage }}
+          </div>
+          <a
+            v-if="screenshotPreviewUrl"
+            class="screenshot-preview__download"
+            :href="screenshotPreviewUrl"
+            :download="screenshotPreviewFilename"
+            :title="screenshotPreviewFilename"
+            :aria-label="`下载 ${screenshotPreviewFilename}`"
+            @focus="resetScreenshotPreviewTimer"
+          >
+            <img class="screenshot-preview__image" :src="screenshotPreviewUrl" alt="作业截图预览" />
+          </a>
+        </div>
+      </v-overlay>
 
       <v-btn ref="btnDatePrev" icon="mdi-chevron-left" variant="text" title="查看昨天" :disabled="!canGoPrev" @click="navigateDay(-1)" />
       <v-menu :close-on-content-click="false" location="bottom">
@@ -59,7 +147,7 @@
         @click="zoom('up')"
       />
 
-      <v-btn ref="btnSettings"
+      <v-btn v-if="!demo" ref="btnSettings"
              icon="mdi-cog"
              variant="text"
              title="设置"
@@ -124,6 +212,8 @@
     v-model="state.dialogVisible"
     :title="currentEditSubject"
     :initial-date="state.editDate"
+    :initial-contents="editContents"
+    :storage="boardStorage"
     :initial-caret="state.editCaret"
     :extra-subjects="currentEditExtraSubjects"
     :origin="state.dialogOrigin"
@@ -151,12 +241,17 @@ import {
   watchSettings,
 } from '@/utils/settings'
 import { formatDayName, parseDateString, shiftDateString, toDateString } from '@/utils/date'
-import { dayDataKey, dayFromKey, FUTURE_DAY } from '@/utils/storageKeys'
+import { FUTURE_DAY } from '@/utils/storageKeys'
 import { copyImageToClipboard, hashBoard } from '@/utils/screenshot'
 import { cloneDefaultSubjects } from '@/utils/subjects'
-import { emptySubjectNames, hasAnyHomework } from '@/utils/boardStore'
 import dataProvider from '@/utils/dataProvider'
-import * as subjectStore from '@/utils/subjectStore'
+import {
+  clearDemoData,
+  DEMO_DATA_CHANNEL,
+  demoDataProviderFor,
+  generateDemoData,
+  hasDemoData,
+} from '@/utils/demoStore'
 
 // 不在科目列表里的科目统一排在这个位置，即所有列表科目之后
 const LAST_ORDER = 9998
@@ -175,8 +270,21 @@ export default {
     HomeworkGrid,
   },
   mixins: [boardData, toolbarAnnotations],
+  props: {
+    demo: Boolean,
+  },
   data() {
     return {
+      demoAvailable: false,
+      demoBusy: false,
+      demoDataset: undefined,
+      screenshotPreviewOpen: false,
+      screenshotPreviewUrl: '',
+      screenshotPreviewFilename: '',
+      screenshotPreviewCopied: false,
+      screenshotPreviewMessage: '',
+      // 确认读到过存档的日期（Set 必须进 data，Vue 才会把它转成响应式）
+      storedDates: new Set(),
       // 空字符串而非 null：对话框常驻挂载，title 是 required String
       currentEditSubject: '',
       state: {
@@ -201,7 +309,7 @@ export default {
         // 正在截图：渲染 + 写剪贴板要一会儿，连按不重入
         capturing: false,
         // 最近一次截图的哈希（持久化在设置里）。判定当前内容是否已截过图
-        lastScreenshotHash: getSetting('screenshot.lastHash'),
+        lastScreenshotHash: this.demo ? '' : getSetting('screenshot.lastHash'),
         // 本次会话里是否真实改过内容（打开面板不算）
         _editChanged: false,
         screenshotMatched: false,
@@ -218,6 +326,22 @@ export default {
   },
 
   computed: {
+    boardStorage() {
+      return this.demo ? demoDataProviderFor(this.demoDataset) : dataProvider
+    },
+    // 复用展示板已有的正文；切到其他日期时，今天到展示日之间的存档可能还没读过。
+    editContents() {
+      const subject = this.currentEditSubject
+      const contents = {}
+      for (const day of this.storedDates) {
+        if (day >= this.todayString && day < this.state.dateString) contents[day] = null
+      }
+      contents[this.state.dateString] = this.state.boardData.homework[subject]?.content || ''
+      for (const day of this.state.otherDays) {
+        contents[day.dateString] = day.homework[subject]?.content || ''
+      }
+      return contents
+    },
     titleText() {
       return this.dayName(this.state.dateString)
     },
@@ -312,20 +436,36 @@ export default {
   },
 
   watch: {
+    screenshotPreviewOpen(open) {
+      if (open) this.resetScreenshotPreviewTimer()
+      else clearTimeout(this._screenshotPreviewTimer)
+    },
+    'state.dateString'() {
+      this.screenshotPreviewOpen = false
+    },
     // 面板一关，预览就没意义了
     'state.dialogVisible'(value) {
       if (!value) {
         this.state.preview = {}
       } else {
+        this.screenshotPreviewOpen = false
         this.state._editChanged = false
       }
     },
   },
 
   async mounted() {
-    window.addEventListener('keydown', this.handleScreenshotShortcut)
+    window.addEventListener('keydown', this.handleScreenshotShortcut, true)
+    window.addEventListener('resize', this.alignScreenshotPreview)
+    if (typeof BroadcastChannel !== 'undefined') {
+      this._demoChannel = new BroadcastChannel(DEMO_DATA_CHANNEL)
+      if (!this.demo) this._demoChannel.onmessage = this.refreshDemoAvailability
+    }
+    if (!this.demo) this.refreshDemoAvailability()
     try {
+      if (this.demo) this.demoDataset = await generateDemoData()
       await this.initializeData()
+      if (this.demo) this._demoChannel?.postMessage(null)
       this.refreshScreenshotMatch()
       this.unwatchSettings = watchSettings((settings, event) => {
         // 编辑器缩放只该生效在对话框里；board 的字号设置才重排布局
@@ -345,11 +485,60 @@ export default {
   },
 
   beforeUnmount() {
-    window.removeEventListener('keydown', this.handleScreenshotShortcut)
+    window.removeEventListener('keydown', this.handleScreenshotShortcut, true)
+    window.removeEventListener('resize', this.alignScreenshotPreview)
+    clearTimeout(this._screenshotPreviewTimer)
+    this.screenshotPreviewOpen = false
+    this.releaseScreenshotPreview()
+    this._demoChannel?.close()
+    this._demoChannel = null
     if (this.unwatchSettings) this.unwatchSettings()
   },
 
   methods: {
+    async refreshDemoAvailability() {
+      try {
+        this.demoAvailable = await hasDemoData()
+      } catch (error) {
+        console.warn('读取 Demo 数据状态失败:', error)
+      }
+    },
+
+    async clearDemo() {
+      if (this.demoBusy) return
+      this.demoBusy = true
+      try {
+        await clearDemoData()
+        this.demoAvailable = false
+        this._demoChannel?.postMessage(null)
+        this.$message.success('Demo 数据已清空')
+      } catch (error) {
+        this.showError('清空 Demo 数据失败', error.message)
+      } finally {
+        this.demoBusy = false
+      }
+    },
+
+    async regenerateDemo() {
+      if (this.demoBusy || this.state.dialogVisible) return
+      this.demoBusy = true
+      try {
+        this.demoDataset = await generateDemoData({ replace: true })
+        this._demoChannel?.postMessage(null)
+        this.storedDates.clear()
+        await this.refreshStoredDates()
+        const today = this.getToday()
+        await this.commitSnapshot(this.formatDate(today))
+        this.state.selectedDateObj = today
+        this.refreshScreenshotMatch()
+        this.$message.success('Demo 数据已重新生成')
+      } catch (error) {
+        this.showError('重新生成 Demo 数据失败', error.message)
+      } finally {
+        this.demoBusy = false
+      }
+    },
+
     ensureDate(dateInput) {
       if (dateInput instanceof Date) return dateInput
       if (typeof dateInput === 'string') {
@@ -404,6 +593,13 @@ export default {
 
     // Ctrl/Alt+P 截图；Ctrl/Alt+C 看板状态下截图（编辑面板开着时那是复制）
     handleScreenshotShortcut(event) {
+      if (event.key === 'Escape' && this.screenshotPreviewOpen) {
+        event.preventDefault()
+        event.stopPropagation()
+        this.screenshotPreviewOpen = false
+        return
+      }
+      if (this.screenshotPreviewOpen) this.resetScreenshotPreviewTimer()
       if (!(event.ctrlKey || event.metaKey || event.altKey)) return
       if (event.shiftKey) return
       const key = event.key?.toLowerCase()
@@ -421,23 +617,67 @@ export default {
       this.captureBoard()
     },
 
+    alignScreenshotPreview() {
+      if (!this.screenshotPreviewOpen) return
+      requestAnimationFrame(() => {
+        const preview = this.$refs.screenshotPreview
+        const button = this.$refs.btnScreenshot?.$el
+        if (!preview || !button) return
+        const anchor = button.getBoundingClientRect()
+        const offset = anchor.left + anchor.width / 2 - preview.getBoundingClientRect().left
+        preview.style.setProperty('--screenshot-preview-arrow', `${offset}px`)
+      })
+    },
+
+    releaseScreenshotPreview() {
+      if (this.screenshotPreviewOpen || !this.screenshotPreviewUrl) return
+      URL.revokeObjectURL(this.screenshotPreviewUrl)
+      this.screenshotPreviewUrl = ''
+    },
+
+    resetScreenshotPreviewTimer() {
+      if (!this.screenshotPreviewOpen) return
+      clearTimeout(this._screenshotPreviewTimer)
+      this._screenshotPreviewTimer = setTimeout(() => { this.screenshotPreviewOpen = false }, 2000)
+    },
+
     async captureBoard() {
       if (this.state.capturing) return
       if (!this.sortedItems.length) return
       const grid = this.$refs.homeworkGrid
       if (!grid) return
       this.state.capturing = true
+      this.screenshotPreviewOpen = false
+      const date = this.state.dateString
+      const editing = this.state.dialogVisible
+      let blob
+      let copied = false
+      let message = '已复制到剪贴板'
       try {
-        const blob = await grid.captureCards()
+        const hash = hashBoard(this.sortedItems, date)
+        blob = await grid.captureCards()
         await copyImageToClipboard(blob)
-        this.state.lastScreenshotHash = hashBoard(this.sortedItems, this.state.dateString)
-        setSetting('screenshot.lastHash', this.state.lastScreenshotHash)
-        this.state.screenshotMatched = true
+        this.state.lastScreenshotHash = hash
+        if (!this.demo) setSetting('screenshot.lastHash', hash)
+        this.refreshScreenshotMatch()
+        copied = true
       } catch (error) {
         console.error('截图失败:', error)
-        this.$message.error('截图失败', error?.message || '请重试')
+        message = `${blob ? '复制失败' : '截图失败'}，${error?.message || '请重试'}`
       } finally {
         this.state.capturing = false
+      }
+      if (this.$refs.btnScreenshot && this.state.dialogVisible === editing && this.state.dateString === date) {
+        this.releaseScreenshotPreview()
+        const day = parseDateString(date)
+        this.screenshotPreviewFilename = date === FUTURE_DAY
+          ? '未来的作业.png'
+          : `${day.getMonth() + 1}月${day.getDate()}日的作业.png`
+        this.screenshotPreviewCopied = copied
+        this.screenshotPreviewMessage = message
+        this.screenshotPreviewUrl = blob ? URL.createObjectURL(blob) : ''
+        this.screenshotPreviewOpen = true
+        this.$nextTick(this.alignScreenshotPreview)
       }
     },
 
@@ -452,7 +692,7 @@ export default {
     },
 
     async handleDateSelect(newDate) {
-      if (!newDate) return
+      if (!newDate || (this.demo && this.demoBusy)) return
       const selectedDate = this.ensureDate(newDate)
       const dateStr = this.formatDate(selectedDate)
       if (dateStr === this.state.dateString) return
@@ -494,6 +734,118 @@ export default {
 </script>
 
 <style scoped>
+.board-toolbar__labeled {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: 6px;
+}
+
+.screenshot-button__glyph {
+  display: block;
+  fill: currentColor;
+}
+
+.screenshot-button__frame {
+  opacity: 0.7;
+}
+
+.screenshot-preview {
+  --screenshot-preview-surface: color-mix(in srgb, rgb(var(--v-theme-surface)) 93%, rgb(var(--v-theme-on-surface)));
+  position: relative;
+  isolation: isolate;
+  width: min(280px, calc(100vw - 24px));
+  padding: 12px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.25);
+  border-radius: 8px;
+  background: var(--screenshot-preview-surface);
+  color: rgb(var(--v-theme-on-surface));
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35), 0 18px 44px rgba(0, 0, 0, 0.55);
+}
+
+.screenshot-preview::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  left: clamp(16px, var(--screenshot-preview-arrow, 50%), calc(100% - 16px));
+  width: 10px;
+  height: 10px;
+  transform: translateX(-50%) rotate(45deg);
+  border-top: inherit;
+  border-left: inherit;
+  border-radius: 2px 0 0;
+  background: var(--screenshot-preview-surface);
+  z-index: -1;
+}
+
+.screenshot-preview__status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.screenshot-preview__status :deep(.v-icon) {
+  color: rgb(var(--v-theme-success));
+}
+
+.screenshot-preview__download {
+  display: block;
+  margin-top: 8px;
+  border-radius: 4px;
+}
+
+.screenshot-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(340px, 48dvh);
+  border-radius: 4px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  object-fit: contain;
+}
+
+@media (max-width: 959px) {
+  .board-toolbar :deep(.v-toolbar__content) {
+    height: auto !important;
+    min-height: 64px;
+    padding: 8px 12px;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .board-toolbar :deep(.v-toolbar-title) {
+    flex: 1 0 auto;
+    margin-inline-start: 0;
+  }
+
+  .board-toolbar :deep(.v-toolbar__append) {
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin: 0;
+    row-gap: 4px;
+  }
+
+  .board-toolbar__labeled {
+    margin-inline-end: 0;
+  }
+}
+
+@media (max-width: 599px) {
+  .board-toolbar :deep(.v-toolbar__append > .v-btn--icon) {
+    width: 36px;
+    height: 36px;
+  }
+
+  .board-toolbar__action {
+    padding-inline: 10px;
+  }
+}
+
 .board-body--annotated {
   position: relative;
 }

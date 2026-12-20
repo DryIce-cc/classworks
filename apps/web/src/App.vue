@@ -14,11 +14,10 @@ import { onBeforeUnmount, onMounted } from 'vue'
 
 // 深色主题只在 plugins/vuetify.js 里定（defaultTheme: 'dark'），这里不再重复强制
 
-// 全站禁用右键菜单，只留文本编辑框那一处（触屏长按弹出来的那套占半屏、还容易误触）；
+// 除文本编辑区和截图预览图片外，抑制右键菜单，减少触屏长按时的误触。
 // capture 阶段挂 document 上，浮层挡在前面也照样掐得住
 function onContextMenu(event) {
-  // contenteditable 区域留着（用户自己可能加）
-  if (event.target?.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])')) return
+  if (event.target?.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"]), img.screenshot-preview__image')) return
   event.preventDefault()
 }
 

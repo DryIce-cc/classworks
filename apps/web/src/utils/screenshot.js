@@ -20,21 +20,14 @@ function pageBackground() {
   return color
 }
 
-// 把元素渲染成 PNG blob。元素自己的 margin 在屏幕上占着版面但截图库不会带上，按实际 margin 补一圈底色
-export async function captureElement(element) {
+// 按卡片外沿裁切，再给 PNG 四边补上等宽的底色
+export async function captureElement(element, cardSelector) {
   if (!element) throw new Error('没有找到要截图的内容')
 
   // 字体没加载完就拍，换行可能和屏幕上不一样
   if (document.fonts?.ready) await document.fonts.ready
 
   const { domToCanvas } = await import('modern-screenshot')
-  const style = getComputedStyle(element)
-  const margin = {
-    top: parseFloat(style.marginTop) || 0,
-    right: parseFloat(style.marginRight) || 0,
-    bottom: parseFloat(style.marginBottom) || 0,
-    left: parseFloat(style.marginLeft) || 0,
-  }
   const backgroundColor = pageBackground()
   // 按屏幕像素密度出图；2 倍封顶，免得长图大到 canvas 存不下
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
@@ -42,12 +35,22 @@ export async function captureElement(element) {
   // pointer-events:none 让 :hover 立刻失效、过渡停住，克隆读到静止状态
   const root = document.documentElement
   root.classList.add('hw-capture-clean')
-  // 逼一次样式计算，确保类生效后再克隆
-  void element.offsetHeight
+  let gridRect
+  let cardRects
+  let borderWidth
   let rendered
   try {
+    // 关闭过渡后再量边界，让裁切范围和克隆时的布局一致
+    gridRect = element.getBoundingClientRect()
+    const cards = [...element.querySelectorAll(cardSelector)]
+    if (!cards.length) throw new Error('没有找到要截图的内容')
+    cardRects = cards.map((card) => card.getBoundingClientRect())
+    borderWidth = parseFloat(getComputedStyle(element).marginTop) || 0
     rendered = await domToCanvas(element, {
+      width: gridRect.width,
+      height: gridRect.height,
       backgroundColor,
+      filter: (node) => node.parentElement !== element || cards.includes(node),
       // 本页没有网络字体：跳过字体嵌入
       font: false,
       scale: pixelRatio,
@@ -59,16 +62,23 @@ export async function captureElement(element) {
   }
 
   // 出图倍率按实际像素算（长图超上限时库会自动缩小）
-  const cssWidth = element.getBoundingClientRect().width || element.clientWidth
-  const scale = cssWidth ? rendered.width / cssWidth : pixelRatio
+  const scaleX = rendered.width / gridRect.width
+  const scaleY = rendered.height / gridRect.height
+  const left = Math.round((Math.min(...cardRects.map((rect) => rect.left)) - gridRect.left) * scaleX)
+  const top = Math.round((Math.min(...cardRects.map((rect) => rect.top)) - gridRect.top) * scaleY)
+  const right = Math.round((Math.max(...cardRects.map((rect) => rect.right)) - gridRect.left) * scaleX)
+  const bottom = Math.round((Math.max(...cardRects.map((rect) => rect.bottom)) - gridRect.top) * scaleY)
+  const width = right - left
+  const height = bottom - top
+  const padding = Math.round(borderWidth * scaleX)
   const canvas = document.createElement('canvas')
-  canvas.width = rendered.width + Math.round((margin.left + margin.right) * scale)
-  canvas.height = rendered.height + Math.round((margin.top + margin.bottom) * scale)
+  canvas.width = width + 2 * padding
+  canvas.height = height + 2 * padding
 
   const context = canvas.getContext('2d')
   context.fillStyle = backgroundColor
   context.fillRect(0, 0, canvas.width, canvas.height)
-  context.drawImage(rendered, Math.round(margin.left * scale), Math.round(margin.top * scale))
+  context.drawImage(rendered, left, top, width, height, padding, padding, width, height)
 
   return await new Promise((resolve, reject) => {
     canvas.toBlob(

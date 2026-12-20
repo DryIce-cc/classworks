@@ -22,8 +22,6 @@
 .hwe-root :deep(.cm-content) {
   padding: 0 4px;
   caret-color: rgb(var(--v-theme-on-surface));
-  /* 兜底高度要挂在 .cm-content 上：正文短时空白是编辑框自己的，点它 = 点编辑框 */
-  min-height: 8em;
 }
 
 .hwe-root :deep(.cm-line) {
