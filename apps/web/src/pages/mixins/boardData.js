@@ -3,7 +3,7 @@ import {
   buildSegments as buildSubjectSegments,
   storedSubjectNames as collectStoredSubjectNames,
 } from '@/utils/boardView'
-import { emptySubjectNames, hasAnyHomework } from '@/utils/boardStore'
+import { hasAnyHomework, updateSubjectHomework } from '@/utils/boardStore'
 import { hashBoard } from '@/utils/screenshot'
 import { setSetting } from '@/utils/settings'
 import { dayDataKey, dayFromKey, FUTURE_DAY } from '@/utils/storageKeys'
@@ -11,11 +11,6 @@ import * as subjectStore from '@/utils/subjectStore'
 
 // 板上所有会写盘的功能，挂成 mixin 汇进 index 页
 export default {
-  created() {
-    // 正在写盘的日期，避免同一天并发写
-    this.pendingSaves = new Set()
-  },
-
   methods: {
     // 这天的存档是否真有作业内容（遗留空壳/空记录不算）
     dayHasContent(data) {
@@ -96,46 +91,18 @@ export default {
           const data = await this.readStoredDay(ds)
           if (!data || !this.dayHasContent(data)) continue
           this.storedDates.add(ds)
-          days.push({ dateString: ds, homework: data.homework || {} })
+          days.push({ dateString: ds, homework: data.homework || data })
         }
         // 未来作业排在所有日期之后
         const future = await this.readStoredDay(FUTURE_DAY)
         if (future && this.dayHasContent(future)) {
           this.storedDates.add(FUTURE_DAY)
-          days.push({ dateString: FUTURE_DAY, homework: future.homework || {} })
+          days.push({ dateString: FUTURE_DAY, homework: future.homework || future })
         }
         return days
       } catch (error) {
         console.warn('加载后续日期作业失败:', error)
         return []
-      }
-    },
-
-    // 取某一天的作业表；展示板没读进内存的先从存档读出来
-    async ensureDayHomework(dateString) {
-      if (!dateString) return null
-      if (dateString === this.state.dateString) return this.state.boardData.homework
-      let day = this.state.otherDays.find((d) => d.dateString === dateString)
-      if (!day) {
-        this.state.otherDays.push({ dateString, homework: {} })
-        this.state.otherDays.sort((a, b) => a.dateString.localeCompare(b.dateString))
-        day = this.state.otherDays.find((d) => d.dateString === dateString)
-        await this.loadOtherDay(day)
-      }
-      return day.homework
-    },
-
-    async loadOtherDay(day) {
-      try {
-        const data = await this.readStoredDay(day.dateString)
-        if (!data || !this.dayHasContent(data)) return
-        const homework = data.homework || data
-        if (homework && typeof homework === 'object') {
-          day.homework = homework
-          this.storedDates.add(day.dateString)
-        }
-      } catch (error) {
-        console.warn('读取作业失败:', error)
       }
     },
 
@@ -168,39 +135,6 @@ export default {
       })
     },
 
-    // 落盘一天，顺手清掉空壳；删之前必须 storedDates 在册
-    async saveDayData(dateString = this.state.dateString, storage = this.boardStorage) {
-      if (this.pendingSaves.has(dateString)) return
-      let payload = null
-      let day = null
-      if (dateString === this.state.dateString) {
-        payload = this.state.boardData
-      } else {
-        day = this.state.otherDays.find((d) => d.dateString === dateString)
-        if (!day) return
-        payload = { homework: day.homework }
-      }
-      for (const name of emptySubjectNames(payload.homework)) {
-        delete payload.homework[name]
-      }
-      this.pendingSaves.add(dateString)
-      try {
-        if (hasAnyHomework(payload.homework)) {
-          const response = await storage.saveData(dayDataKey(dateString), payload)
-          if (!response.ok) throw new Error(response.error.message)
-          this.storedDates.add(dateString)
-        } else if (this.storedDates.has(dateString)) {
-          const response = await storage.deleteData(dayDataKey(dateString))
-          if (!response.ok) throw new Error(response.error.message)
-          this.storedDates.delete(dateString)
-        }
-      } catch (error) {
-        this.$message.error('保存失败', error.message || '请重试')
-      } finally {
-        this.pendingSaves.delete(dateString)
-      }
-    },
-
     // 编辑入口；key 就是科目名
     openDialog(key, options = {}) {
       if (this.demo && this.demoBusy) return
@@ -230,30 +164,38 @@ export default {
         preview[dateString] = { [key]: content }
       }
       this.state.preview = preview
-      // 预定标记指向的那天常常还不存在，先读进来省得完成编辑时现读闪一下
-      for (const dateString of Object.keys(preview)) {
-        if (dateString === this.state.dateString) continue
-        this.ensureDayHomework(dateString)
-      }
     },
 
-    // 完成编辑：一次编辑可能改到多天，按各自的日期写回
+    // 完成编辑：在一个事务内更新各天的当前科目，保留其他标签页写入的科目。
     async handleHomeworkSave(entries) {
       const key = this.currentEditSubject
-      if (!key || !Array.isArray(entries)) return
+      if (!key || !Array.isArray(entries)) return false
       const storage = this.boardStorage
-      const touched = []
-      for (const { dateString, content } of entries) {
-        const homework = await this.ensureDayHomework(dateString)
-        if (storage !== this.boardStorage) return
-        if (!homework) continue
-        homework[key] = { ...homework[key], content }
-        touched.push(dateString)
+      const updates = entries.map(({ dateString, content }) => [
+        dayDataKey(dateString),
+        record => updateSubjectHomework(record, key, content),
+      ])
+      const response = await storage.updateData(updates)
+      if (!response.ok) {
+        this.$message.error('保存失败', response.error?.message || '请重试')
+        return false
       }
-      for (const dateString of touched) {
-        if (storage !== this.boardStorage) return
-        await this.saveDayData(dateString, storage)
+      if (storage !== this.boardStorage) return false
+      for (const [index, { dateString }] of entries.entries()) {
+        const homework = response.data[index]?.homework || {}
+        if (hasAnyHomework(homework)) this.storedDates.add(dateString)
+        else this.storedDates.delete(dateString)
+
+        if (dateString === this.state.dateString) {
+          this.state.boardData.homework = homework
+          continue
+        }
+        const day = this.state.otherDays.find(item => item.dateString === dateString)
+        if (day) day.homework = homework
+        else this.state.otherDays.push({ dateString, homework })
       }
+      this.state.otherDays.sort((a, b) => a.dateString.localeCompare(b.dateString))
+      return true
     },
 
     // 按存档内容核对是否和上次截图一致；只在非编辑状态调用

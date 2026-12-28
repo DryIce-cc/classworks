@@ -29,7 +29,6 @@ import {
   dropHeadingLine,
   ownerAt,
 } from '@/utils/homeworkText'
-import { lineColumn, positionAt } from '@/utils/homeworkList'
 
 export const reserveMethods = {
   readSelectedRange() {
@@ -271,30 +270,14 @@ export const reserveMethods = {
       this.insertAtCursor(word)
       return
     }
-    const before = this.listMap
     const at = sel0.head
     const typed = this.typedPrefix(this.content.slice(this.currentLineStart, at), word)
     const rest = typed ? word.slice(typed.length) : word
-    // 光标后面紧挨着逗号/句尾就补逗号隔开
-    const tail = at > 0 ? this.content[at - 1] : ''
+    // 仅收尾行需要分隔符，行首、已有逗号和补全已有前缀时跳过。
+    const tail = this.textBeforeCaret.trimEnd().slice(-1)
     const wantsComma = chip?.comma !== false
     const needsComma = wantsComma && !!row?.comma && !typed && !!tail && !/^[,，\n]$/.test(tail)
-    const insert = this.spaceAfterBareMarker(at, (needsComma ? '，' : '') + rest)
-    this.content = this.content.slice(0, at) + insert + this.content.slice(at)
-    // 这一行刚由空变成有字：把编号补上
-    this.commitNumber(this.currentLineIndex, before)
-    this.settleNumbers()
-    const caret = this.caretAfterInsert(before, at, insert)
-    this.$nextTick(() => this.placeBodyCaret(caret))
-  },
-
-  // 改完正文之后光标该落回哪儿；补号会让整行往后挪，按「第几行第几个字」重算
-  caretAfterInsert(before, at, insert) {
-    const { line, column } = lineColumn(before, at)
-    const rows = String(insert).split('\n')
-    const caretLine = line + rows.length - 1
-    const caretColumn = rows.length > 1 ? rows[rows.length - 1].length : column + insert.length
-    return positionAt(this.listMap, caretLine, caretColumn)
+    this.insertAtCursor((needsComma ? '，' : '') + rest)
   },
 
   // 光标正压在光杆编号「1.」的末尾时，接着写的内容前面补一个空格

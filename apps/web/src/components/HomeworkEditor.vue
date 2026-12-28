@@ -4,15 +4,16 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { EditorSelection, EditorState, Prec } from '@codemirror/state'
+import { EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state'
 import { EditorView, gutter, keymap } from '@codemirror/view'
-import { defaultKeymap, deleteCharBackward, history, historyKeymap } from '@codemirror/commands'
+import { defaultKeymap, deleteCharBackward, history, historyKeymap, invertedEffects } from '@codemirror/commands'
 import {
   LINE_NONE,
   LINE_NUMBER,
   LINE_REFUSED,
   lineMetaOf,
   lineStateField,
+  invertLineMeta,
   setAllLineMeta,
   setLineMeta,
   bodyOffset,
@@ -24,7 +25,7 @@ import { createEditorCtx, fromOutside } from '@/components/editor/context'
 import { handleUpdate, flushCompositionSettle, selectionPayload } from '@/components/editor/settle'
 import { createDecorationPlugin, cellFor } from '@/components/editor/decorations'
 import { handleKeydown, enterAt, deleteAt } from '@/components/editor/keyboard'
-import { toggleLineAt } from '@/components/editor/lineToggle'
+import { toggleHeadingAt, toggleLineAt } from '@/components/editor/lineToggle'
 import { clipboardFromSelection, pasteText as pasteTextOf, pasteFromClipboardEvent } from '@/components/editor/clipboard'
 
 const props = defineProps({
@@ -52,6 +53,7 @@ onMounted(() => {
       doc: parsed.doc,
       extensions: [
         history(),
+        invertedEffects.of(invertLineMeta),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         Prec.high(
           EditorView.domEventHandlers({
@@ -103,9 +105,10 @@ onMounted(() => {
   ctx.view = view
   view.dispatch({
     effects: setAllLineMeta.of({ metas: parsed.metas }),
-    annotations: fromOutside.of(true),
+    annotations: [fromOutside.of(true), Transaction.addToHistory.of(false)],
   })
   ctx.lastEmitted = joinedValue(view.state)
+  if (/^\s*#\s*$/m.test(props.modelValue ?? '')) emit('update:modelValue', ctx.lastEmitted)
 })
 
 onBeforeUnmount(() => {
@@ -148,14 +151,15 @@ function getSelection() {
 
 function setValue(text, range) {
   if (!view) return
-  const next = withTrailingBlankLine(text ?? '')
-  const parsed = parseStorage(next)
-  ctx.lastEmitted = next
+  const incoming = withTrailingBlankLine(text ?? '')
+  const parsed = parseStorage(incoming)
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: parsed.doc },
     effects: setAllLineMeta.of({ metas: parsed.metas }),
     annotations: fromOutside.of(true),
   })
+  const next = joinedValue(view.state)
+  ctx.lastEmitted = next
   if (range && Number.isInteger(range.anchor)) {
     const end = view.state.doc.length
     const clamp = (at) => {
@@ -183,6 +187,17 @@ function keyEnter() {
   if (view) enterAt(ctx, view)
 }
 
+function keyHeading() {
+  if (!view) return
+  const line = view.state.doc.lineAt(view.state.selection.main.head)
+  toggleHeadingAt(view, line.number - 1)
+}
+
+function insertText(text) {
+  if (!view || !text) return
+  view.dispatch({ ...view.state.replaceSelection(text), userEvent: 'input.type' })
+}
+
 function keyBackspace() {
   if (!view) return
   const consecutive = ctx.lastKeyWasBackspace
@@ -197,14 +212,16 @@ function isLineRefused(index) {
 
 function getCaretRect() {
   if (!view) return null
-  const coords = view.coordsAtPos(view.state.selection.main.head)
-  if (!coords) return null
+  const head = view.state.selection.main.head
+  const coords = view.coordsAtPos(head)
+  // 多日滚动区把光标所在行卷出视口时，CodeMirror 可能暂时只保留行的测量结果。
+  const line = coords ? null : view.lineBlockAt(head)
   const contentRect = view.contentDOM.getBoundingClientRect()
   const paddingLeft = parseFloat(getComputedStyle(view.contentDOM).paddingLeft) || 0
   const gutterEl = view.scrollDOM.querySelector('.cm-gutters')
   return {
-    top: coords.top,
-    bottom: coords.bottom,
+    top: coords?.top ?? view.documentTop + line.top * view.scaleY,
+    bottom: coords?.bottom ?? view.documentTop + line.bottom * view.scaleY,
     textLeft: contentRect.left + paddingLeft,
     gutterLeft: gutterEl ? gutterEl.getBoundingClientRect().left : contentRect.left,
   }
@@ -252,6 +269,8 @@ defineExpose({
   getSelection,
   setCaret,
   keyEnter,
+  keyHeading,
+  insertText,
   keyBackspace,
   isLineRefused,
   pasteText,

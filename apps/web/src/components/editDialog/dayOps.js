@@ -132,17 +132,19 @@ export const dayOpsMethods = {
     return this._baseCache[dateString]
   },
 
-  // 存档里那天本子的正文；读不出来返回空串，不 reject
+  // 只有读取失败时才回退到展示板的快照；明确不存在代表作业已删除。
   async readStoredDay(dateString) {
     try {
       const response = await this.storage.loadData(dayDataKey(dateString))
       if (response.ok) {
-        return (response.data?.homework?.[this.title]?.content || '').trim()
+        const homework = response.data?.homework || response.data
+        return (homework?.[this.title]?.content || '').trim()
       }
+      if (response.error?.code === 'NOT_FOUND') return ''
     } catch (error) {
       console.error('读取作业失败:', error)
     }
-    return ''
+    return (this.initialContents[dateString] || '').trim()
   },
 
   // 给展示板的实时预览：日期 -> 正文；预定标记解析掉后的「将会变成什么样」

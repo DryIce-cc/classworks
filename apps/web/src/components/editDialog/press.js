@@ -79,7 +79,7 @@ export const pressMethods = {
 
   // Esc / Tab / Ctrl/Cmd/Alt+S 都当「完成编辑」
   handleKeydown(event) {
-    if (!this.dialogVisible) return
+    if (!this.dialogVisible || event.isComposing || event.keyCode === 229) return
     const isSave = (event.ctrlKey || event.metaKey || event.altKey) && event.key.toLowerCase() === 's'
     if (event.key !== 'Escape' && event.key !== 'Tab' && !isSave) return
     // 日期选择器开着时，Esc/Tab 只收选择器
@@ -101,21 +101,27 @@ export const pressMethods = {
     event.returnValue = ''
   },
 
-  // 关闭：先落实预定（搬块到目标日），再回报改动，最后缩回卡片
+  // 关闭：先落实预定，存盘成功后再缩回卡片。
   async handleClose() {
     // 只关一次
     if (this.closing) return
     this.closing = true
+    let restoreFocus = false
     try {
       this.stopHoldRepeat()
       await this.settleReservations()
       const entries = this.changedDrafts()
-      if (entries.length) this.$emit('save', entries)
-      // 改过的日子存档已变：作废它们的底稿缓存，下次开窗重读这几天（其余日子缓存留着加快开窗）
-      for (const entry of entries) delete this._baseCache?.[entry.dateString]
+      if (entries.length && !(await this.saveDrafts(entries))) {
+        restoreFocus = true
+        return
+      }
+      for (const { dateString, content } of entries) {
+        this.initialDrafts[dateString] = content
+      }
       await this.playCloseMorph()
     } finally {
       this.closing = false
+      if (restoreFocus) this.$nextTick(() => this.focusInput())
     }
   },
 

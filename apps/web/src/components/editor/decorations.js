@@ -114,7 +114,7 @@ export function cellFor(view, block) {
   const { bodies, numbers, metas } = lineInfo(state)
   const meta = metas[index] ?? LINE_NONE
   const text = bodies[index]
-  if (meta === LINE_HEADING) return new CellMarker('#', 'hwe-mark-head')
+  if (meta === LINE_HEADING) return text.trim() ? new CellMarker('#', 'hwe-mark-head') : new CellMarker('', 'hwe-mark-head')
   if (!text.trim()) {
     const sel = state.selection.main
     const onCursor = sel.empty && sel.head >= line.from && sel.head <= line.to

@@ -198,7 +198,7 @@ export default {
   top: -4px;
   bottom: -4px;
   left: -8px;
-  right: -8px;
+  right: -6px;
   background: rgb(var(--v-theme-surface));
   z-index: -1;
 }

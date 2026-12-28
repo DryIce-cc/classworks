@@ -39,7 +39,17 @@ test('组字时展示实际序号，取消后恢复虚拟序号，提交后补�
     await expect(editor.locator('.cm-line').nth(2)).toHaveText(text)
     await expect(marker).toHaveText('3.')
     await expect(marker).toHaveClass(text ? /hwe-on/ : /hwe-ghost/)
-    if (text === 'bei') await expect(previewLine.locator('.hw-num')).toHaveText('3.')
+    if (text === 'bei') {
+      await expect(previewLine.locator('.hw-num')).toHaveText('3.')
+      const content = editor.locator('.cm-content')
+      for (const options of [{ isComposing: true }, { keyCode: 229 }]) {
+        const handledByIme = await content.evaluate((element, eventOptions) => element.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...eventOptions }),
+        ), options)
+        expect(handledByIme).toBe(true)
+        await expect(content).toBeFocused()
+      }
+    }
     if (!text) await expect(previewLine).toHaveCount(0)
   }
 

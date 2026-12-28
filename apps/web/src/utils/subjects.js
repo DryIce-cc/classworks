@@ -16,7 +16,7 @@ const DEFAULT_SUBJECTS = [
 function normalizeSubject(subject, index = 0) {
   const extra = Array.isArray(subject?.extraSubjects) ? subject.extraSubjects : []
   return {
-    name: subject?.name ?? '',
+    name: String(subject?.name ?? '').trim() || '未命名',
     order: subject?.order ?? index,
     extraSubjects: [...new Set(extra.map((n) => String(n).trim()).filter(Boolean))],
   }
@@ -25,9 +25,16 @@ function normalizeSubject(subject, index = 0) {
 // 规整整份配置并按 order 排序；返回全新对象，不污染默认值
 export function normalizeSubjects(list) {
   if (!Array.isArray(list)) return []
-  return list
+  const ordered = list
     .map((subject, index) => normalizeSubject(subject, index))
     .sort((a, b) => a.order - b.order)
+  const byName = new Map()
+  for (const subject of ordered) {
+    const existing = byName.get(subject.name)
+    if (existing) existing.extraSubjects = [...new Set([...existing.extraSubjects, ...subject.extraSubjects])]
+    else byName.set(subject.name, subject)
+  }
+  return [...byName.values()]
 }
 
 export function cloneDefaultSubjects() {

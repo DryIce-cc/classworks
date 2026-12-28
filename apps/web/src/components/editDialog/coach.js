@@ -226,14 +226,4 @@ export const coachMethods = {
       }
     })
   },
-
-  syncEditor(anchor) {
-    const editor = this.getEditor()
-    if (!editor) return
-    this._programmatic = true
-    if (anchor != null) editor.setValue(this.content, { anchor })
-    else editor.setValue(this.content)
-    this._programmatic = false
-    this.updateCurrentLine()
-  },
 }

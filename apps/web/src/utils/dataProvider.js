@@ -40,7 +40,14 @@ export function createDataProvider(initDB, requiredEntry) {
         await transaction.done
         throw new Error('Demo 数据已更换，请刷新页面')
       }
-      await Promise.all([operation(store), transaction.done])
+      try {
+        const [result] = await Promise.all([operation(store), transaction.done])
+        return result
+      } catch (error) {
+        try { transaction.abort() } catch { /* 事务可能已自动中止 */ }
+        await transaction.done.catch(() => {})
+        throw error
+      }
     })
   }
 
@@ -60,6 +67,23 @@ export function createDataProvider(initDB, requiredEntry) {
         const value = JSON.stringify(data)
         await write(store => store.put(value, key))
         return ok(true)
+      } catch (error) {
+        return formatError('保存本地数据失败：' + error)
+      }
+    },
+
+    // 在同一个事务里读写所有记录，供需要保留并发更新的调用方使用。
+    async updateData(updates) {
+      try {
+        const records = await write(store => Promise.all(updates.map(async ([key, update]) => {
+          const raw = await store.get(key)
+          const current = raw === undefined ? undefined : JSON.parse(raw)
+          const next = update(current)
+          if (next === undefined) await store.delete(key)
+          else await store.put(JSON.stringify(next), key)
+          return next
+        })))
+        return ok(records)
       } catch (error) {
         return formatError('保存本地数据失败：' + error)
       }

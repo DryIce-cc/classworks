@@ -36,7 +36,12 @@ export function settleBlanks(ctx, oldDoc, changes) {
     else if (nowBlank && meta === LINE_NUMBER) next = LINE_NONE
     if (next !== meta) edits.push({ fromLine: i - 1, metas: [next] })
   }
-  if (edits.length) view.dispatch({ effects: edits.map((e) => setLineMeta.of(e)) })
+  if (edits.length) {
+    view.dispatch({
+      effects: edits.map((edit) => setLineMeta.of(edit)),
+      annotations: Transaction.addToHistory.of(false),
+    })
+  }
 }
 
 // 用户手敲了「1. 」或「# 」：把前缀从正文里拿掉、给这一行挂上记号
@@ -147,6 +152,7 @@ export function handleUpdate(ctx, update) {
     flushCompositionSettle(ctx)
   } else if (
     update.docChanged &&
+    !update.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo')) &&
     !update.transactions.some((tr) => tr.annotation(fromOutside)) &&
     !update.transactions.some((tr) => tr.annotation(adopting))
   ) {

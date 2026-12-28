@@ -1,13 +1,11 @@
 // 编号 / 小标题记号的收尾与切换
 import {
-  commitBlank,
   joinContent,
   lineColumn,
   positionAt,
   renumberAll,
   splitContent,
 } from '@/utils/homeworkList'
-import { isHeadingLine } from '@/utils/homeworkText'
 
 export const numberingMethods = {
   // 把「光标在末尾那一行」记下来给面板看（这时候 DOM 还没跟上，照新正文直接算）
@@ -22,69 +20,10 @@ export const numberingMethods = {
     this.hasSelection = false
   },
 
-  // 空行刚变成有字的那一下补号。只在「之前是空的、现在有字了」时才补
-  commitNumber(index, before) {
-    const map = this.listMap
-    const wasBlank = index < (before?.texts?.length ?? 0) && !before.texts[index].trim()
-    if (!wasBlank) return
-    if (!map.texts[index] || !map.texts[index].trim()) return
-    if (this.getEditor()?.isLineRefused?.(index)) return
-    const numbers = map.numbers.slice()
-    commitBlank(map.texts, numbers, index)
-    this.content = joinContent(map.texts, numbers)
-  },
-
-  // 整篇按「每一节从上到下连号」重排一遍
-  settleNumbers() {
-    const map = this.listMap
-    const numbers = map.numbers.slice()
-    renumberAll(map.texts, numbers)
-    const next = joinContent(map.texts, numbers)
-    if (next === this.content) return
-    this.content = next
-  },
-
   toggleHeading() {
-    this.toggleHeadingAt(this.currentLineIndex)
-  },
-
-  toggleHeadingAt(index) {
-    const map = this.listMap
-    if (index < 0 || index >= map.texts.length) return
-    if (isHeadingLine(map.texts[index])) this.dropHeadingMark(index)
-    else this.addHeadingMark(index)
-  },
-
-  dropHeadingMark(index) {
-    const map = this.listMap
-    const texts = map.texts.slice()
-    texts[index] = texts[index].replace(/^[ \t　]*#+[ \t　]*/, '')
-    const numbers = map.numbers.slice()
-    numbers[index] = 0
-    this.content = joinContent(texts, numbers)
-    this.settleNumbers()
-    this.$nextTick(() =>
-      this.placeBodyCaret(
-        this.listMap.starts[index] +
-          (this.listMap.lines[index].length - this.listMap.bodies[index].length),
-      ),
-    )
-  },
-
-  addHeadingMark(index) {
-    const map = this.listMap
-    const texts = map.texts.slice()
-    texts[index] = '#' + texts[index]
-    const numbers = map.numbers.slice()
-    numbers[index] = 0
-    this.content = joinContent(texts, numbers)
-    this.settleNumbers()
-    this.$nextTick(() =>
-      this.placeBodyCaret(
-        this.listMap.starts[index] +
-          (this.listMap.lines[index].length - this.listMap.bodies[index].length),
-      ),
-    )
+    const editor = this.getEditor()
+    editor?.focus()
+    editor?.keyHeading()
   },
 
   // 行搬动之后按每节自动连续编号重对一遍；光标和选区按「第几行第几个字」放回去

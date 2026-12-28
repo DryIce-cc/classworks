@@ -17,6 +17,7 @@
       class="hw-card"
       :class="{ 'hw-card-closing': closeWarn }"
       :style="{ maxHeight: cardMaxHeight }"
+      :inert="closing"
       border
       @mousedown="holdFocus"
       @contextmenu="blockMenu"
@@ -30,7 +31,7 @@
         {{ title }}
       </v-card-title>
 
-      <v-card-text class="hw-panel">
+      <v-card-text class="hw-panel" style="padding-right: 6px">
         <div ref="editorRow" class="d-flex hw-row">
           <div class="hw-editor-col flex-grow-1">
             <div ref="dateCaption" class="date-caption">
@@ -282,6 +283,7 @@ export default {
     },
     initialContents: { type: Object, default: () => ({}) },
     storage: { type: Object, default: () => dataProvider },
+    saveDrafts: { type: Function, required: true },
     extraSubjects: {
       type: Array,
       default: () => [],
@@ -292,7 +294,7 @@ export default {
       default: null,
     },
   },
-  emits: ['update:modelValue', 'save', 'preview'],
+  emits: ['update:modelValue', 'preview'],
   data() {
     return {
       morphHidden: false,
@@ -362,8 +364,6 @@ export default {
     this._stackHeight = 0
     this._lastStackScrollTop = 0
     this._caretScrollRaf = 0
-    // 存档内容缓存只在同一科目内复用；改过的日子关窗时作废
-    this._baseCacheTitle = ''
     this._stackObserver = null
     // 打开定位完成前 watch 不重测栈高，避免测到未稳定的高度；定位完成后才置 true
     this._foldReady = false
@@ -543,13 +543,7 @@ export default {
       const selection = this.selectedRange
         ? { day: this.selectionDay, mixed: this.selectionMixedDays }
         : null
-      return panelRows(
-        this.currentLine,
-        this.todayString,
-        this.reserveScope,
-        this.editingDate,
-        selection,
-      )
+      return panelRows(this.currentLine, this.todayString, this.reserveScope, this.editingDate, selection)
     },
     selectionDay() {
       if (!this.selectedRange) return ''
@@ -633,11 +627,8 @@ export default {
         this.sloganVisible = false
         this.drafts = {}
         this.initialDrafts = {}
-        // 同一科目的存档内容缓存留着（改过的日子关窗时已作废），换科目才重读
-        if (this._baseCacheTitle !== this.title) {
-          this._baseCache = {}
-          this._baseCacheTitle = this.title
-        }
+        // 每次开窗重读存档，其他标签页可能已经更新了同一科目。
+        this._baseCache = {}
         // 上次会话的栈高/滚动位置一并清掉，定位完成前不让旧画面有机会露出来
         this._foldReady = false
         this._touchScrolling = false
@@ -1207,14 +1198,7 @@ export default {
       days.add(this.startDate)
       for (const d of this._navigatedDays || []) days.add(d)
       if (opening) {
-        const storedDays = new Set()
-        for (const [day, content] of Object.entries(this.initialContents)) {
-          if (content == null) storedDays.add(day)
-          else {
-            this._baseCache[day] = content
-            if (content.trim()) days.add(day)
-          }
-        }
+        const storedDays = new Set(Object.keys(this.initialContents))
         try {
           const res = await this.storage.loadKeys({ limit: 1000 })
           if (res?.ok && Array.isArray(res.data)) {

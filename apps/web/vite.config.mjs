@@ -47,7 +47,7 @@ export default defineConfig(({ command }) => ({
   base: BASE,
   plugins: [
     redirectBaseSlash(),
-    VueRouter(),
+    VueRouter({ exclude: command === 'build' ? ['**/experiments.vue'] : [] }),
     Layouts(),
     Vue({
       template: { transformAssetUrls },
@@ -217,6 +217,18 @@ export default defineConfig(({ command }) => ({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
     extensions: ['.js', '.mjs', '.json', '.vue'],
+  },
+  // 提前优化懒加载及自动导入的依赖，避免开发环境在编辑途中重载页面。
+  optimizeDeps: {
+    include: [
+      '@codemirror/commands', '@codemirror/state', '@codemirror/view',
+      'idb', 'modern-screenshot', 'vue-router',
+      ...[
+        'VApp', 'VBtn', 'VCard', 'VChip', 'VDatePicker', 'VDialog', 'VDivider',
+        'VGrid', 'VIcon', 'VMain', 'VMenu', 'VOverlay', 'VSlider', 'VSnackbar',
+        'VTextField', 'VToolbar',
+      ].map(name => `vuetify/components/${name}`),
+    ],
   },
   build: {
     // ===== Chunk 分割优化 =====

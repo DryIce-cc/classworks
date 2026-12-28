@@ -214,10 +214,10 @@
     :initial-date="state.editDate"
     :initial-contents="editContents"
     :storage="boardStorage"
+    :save-drafts="handleHomeworkSave"
     :initial-caret="state.editCaret"
     :extra-subjects="currentEditExtraSubjects"
     :origin="state.dialogOrigin"
-    @save="handleHomeworkSave"
     @preview="handleHomeworkPreview"
   />
 </template>

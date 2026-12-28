@@ -12,6 +12,7 @@ export const LINE_REFUSED = 3
 
 export const setAllLineMeta = StateEffect.define() // { metas } 整篇换
 export const setLineMeta = StateEffect.define() // { fromLine, metas } 覆盖从 fromLine 起的若干行
+const restoreLineMeta = StateEffect.define()
 
 // 劈行时第一半继承原行，后面的行一律 REFUSED
 function mapLineMetas(metas, tr) {
@@ -77,11 +78,21 @@ export const lineStateField = StateField.define({
         }
       } else if (e.is(setAllLineMeta)) {
         if (e.value.metas.length === tr.state.doc.lines) metas = e.value.metas.slice()
+      } else if (e.is(restoreLineMeta)) {
+        // 自动补在末尾的空行不进历史，恢复其余行在本次编辑之前的记号。
+        metas = e.value.slice(0, tr.newDoc.lines)
+        while (metas.length < tr.newDoc.lines) metas.push(LINE_NONE)
       }
     }
     return metas
   },
 })
+
+export function invertLineMeta(tr) {
+  const before = tr.startState.field(lineStateField)
+  if (!tr.docChanged && before === tr.state.field(lineStateField)) return []
+  return [restoreLineMeta.of(before)]
+}
 
 export function lineMetaOf(state, index) {
   return state.field(lineStateField)[index] ?? LINE_NONE
@@ -125,7 +136,8 @@ export function lineInfo(state) {
     const numbers = computeNumbers(bodies, metas)
     const storageLines = bodies.map((body, i) => {
       const meta = metas[i] ?? LINE_NONE
-      if (meta === LINE_HEADING) return body ? `# ${body}` : '#'
+      // 空标题只有一个存储记号「#」，不作为内容展示或保存。
+      if (meta === LINE_HEADING) return body ? `# ${body}` : ''
       if (meta === LINE_NUMBER && numbers[i] > 0) return `${numbers[i]}. ${body}`
       return body
     })

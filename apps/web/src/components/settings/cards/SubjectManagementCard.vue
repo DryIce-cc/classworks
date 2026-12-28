@@ -241,6 +241,10 @@ export default {
     addSubject() {
       const name = this.newSubjectName.trim()
       if (!name) return
+      if (this.hasSubjectName(name)) {
+        this.$message.warning('已有同名科目')
+        return
+      }
       const subject = { name, extraSubjects: [], uid: nextSubjectUid() }
       this.subjects = [...this.subjects, subject]
       this.addDialog = false
@@ -253,11 +257,16 @@ export default {
 
     finishRename(subject) {
       const name = subject.name.trim()
-      if (name) {
+      if (name && !this.hasSubjectName(name, subject.uid)) {
         subject.name = name
         return
       }
+      if (name) this.$message.warning('已有同名科目')
       subject.name = this.renameFrom
+    },
+
+    hasSubjectName(name, excludeUid) {
+      return this.subjects.some(subject => subject.uid !== excludeUid && subject.name.trim() === name)
     },
 
     deleteSubject(subject) {

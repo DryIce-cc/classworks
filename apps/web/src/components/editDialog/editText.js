@@ -9,14 +9,8 @@ export const editTextMethods = {
     if (!editor) return false
     const sel = editor.getSelection()
     const start = Math.min(sel.anchor, sel.head)
-    const end = Math.max(sel.anchor, sel.head)
-    const before = this.listMap
-    const insert = this.spaceAfterBareMarker(start, text)
-    this.content = this.content.slice(0, start) + insert + this.content.slice(end)
-    // 光标这一行刚由空变成有字：补上编号（和写字时同一个规矩）
-    this.commitNumber(this.currentLineIndex, before)
-    this.settleNumbers()
-    this.syncEditor(this.caretAfterInsert(before, start, insert))
+    editor.focus?.()
+    editor.insertText(this.spaceAfterBareMarker(start, text))
     return false
   },
 
